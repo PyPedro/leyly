@@ -241,6 +241,55 @@ def test_checkout_cria_pagamento_pix_mercado_pago_e_aguarda_confirmacao():
         assert pedido_admin['forma_pagamento'] == 'MERCADO_PAGO'
 
 
+def test_checkout_pix_usa_url_forwarded_https_sem_public_store_url():
+    app, nome, whatsapp = _criar_app_e_usuario()
+    app.config.update(
+        MERCADO_PAGO_ACCESS_TOKEN='TEST-TOKEN',
+        PUBLIC_STORE_URL='',
+        IS_RENDER=True,
+    )
+
+    with app.test_client() as client:
+        client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
+        with patch('app.routes.mercadopago.SDK') as mock_sdk:
+            criar_pagamento = _mock_criacao_pagamento_pix(mock_sdk)
+            resposta = client.post(
+                '/checkout-mercadopago',
+                json={'frete_tipo': 'Excursão'},
+                headers={
+                    'X-Forwarded-Proto': 'http',
+                    'X-Forwarded-Host': 'loja.leyly.com',
+                },
+            )
+
+    assert resposta.status_code == 200
+    assert criar_pagamento.call_args.args[0]['notification_url'] == (
+        'https://loja.leyly.com/api/mercadopago/webhook'
+    )
+
+
+def test_checkout_pix_local_sem_public_store_url_omite_notification_url():
+    app, nome, whatsapp = _criar_app_e_usuario()
+    app.config.update(
+        MERCADO_PAGO_ACCESS_TOKEN='TEST-TOKEN',
+        PUBLIC_STORE_URL='',
+        IS_RENDER=False,
+    )
+
+    with app.test_client() as client:
+        client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
+        with patch('app.routes.mercadopago.SDK') as mock_sdk:
+            criar_pagamento = _mock_criacao_pagamento_pix(mock_sdk)
+            resposta = client.post(
+                '/checkout-mercadopago',
+                json={'frete_tipo': 'Excursão'},
+            )
+
+    assert resposta.status_code == 200
+    assert resposta.get_json()['sucesso'] is True
+    assert 'notification_url' not in criar_pagamento.call_args.args[0]
+
+
 def test_checkout_cartao_persiste_itens_e_total_sem_criar_pagamento_mercado_pago():
     app, nome, whatsapp = _criar_app_e_usuario()
     with app.app_context():

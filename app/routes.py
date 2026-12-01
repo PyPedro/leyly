@@ -4716,28 +4716,52 @@ def checkout_pagamento():
     if not access_token:
         return jsonify({"sucesso": False, "mensagem": "Mercado Pago não configurado. Defina MERCADO_PAGO_ACCESS_TOKEN para habilitar pagamentos."}), 503
 
-    public_store_url = str(current_app.config.get('PUBLIC_STORE_URL') or '').strip().rstrip('/')
+    public_store_url = str(os.environ.get('PUBLIC_STORE_URL') or '').strip()
     if not public_store_url:
-        if current_app.config.get('IS_RENDER'):
-            current_app.logger.error(
-                'Não foi possível gerar Pix para o pedido %s: PUBLIC_STORE_URL não está configurada.',
+        public_store_url = str(current_app.config.get('PUBLIC_STORE_URL') or '').strip()
+    public_store_url = public_store_url.rstrip('/')
+    notification_url = None
+    if public_store_url:
+        if not public_store_url.startswith(('http://', 'https://')):
+            public_store_url = f'https://{public_store_url.lstrip("/")}'
+        parsed_store_url = urlparse(public_store_url)
+        if parsed_store_url.scheme in {'http', 'https'} and parsed_store_url.hostname:
+            host_local = parsed_store_url.hostname.casefold() in {
+                'localhost', '127.0.0.1', '::1',
+            }
+            if not host_local and parsed_store_url.scheme != 'https':
+                public_store_url = parsed_store_url._replace(scheme='https').geturl()
+            notification_url = (
+                public_store_url
+                if parsed_store_url.path.rstrip('/').endswith('/api/mercadopago/webhook')
+                else f'{public_store_url}/api/mercadopago/webhook'
+            )
+        else:
+            current_app.logger.warning(
+                'PUBLIC_STORE_URL inválida ao gerar Pix para o pedido %s; usando host da requisição.',
                 pedido.id,
             )
-            return jsonify({
-                "sucesso": False,
-                "mensagem": "A URL pública para notificações de pagamento não está configurada.",
-            }), 503
-        public_store_url = request.url_root.rstrip('/')
-    parsed_store_url = urlparse(public_store_url)
-    if parsed_store_url.scheme not in {'http', 'https'} or not parsed_store_url.netloc:
-        current_app.logger.error(
-            'Não foi possível gerar Pix para o pedido %s: PUBLIC_STORE_URL inválida.',
-            pedido.id,
-        )
-        return jsonify({
-            "sucesso": False,
-            "mensagem": "A URL pública para notificações de pagamento está inválida.",
-        }), 503
+
+    if not notification_url:
+        forwarded_host = request.headers.get('X-Forwarded-Host', '').split(',', 1)[0].strip()
+        request_host = forwarded_host or request.host
+        parsed_host = urlparse(f'//{request_host}')
+        if not parsed_host.hostname:
+            request_host = request.host
+            parsed_host = urlparse(f'//{request_host}')
+        host_name = (parsed_host.hostname or '').casefold()
+        host_local = host_name in {'localhost', '127.0.0.1', '::1'}
+        if host_local:
+            current_app.logger.warning(
+                'Pix do pedido %s gerado sem notification_url: host local e PUBLIC_STORE_URL não configurada.',
+                pedido.id,
+            )
+        else:
+            forwarded_proto = request.headers.get('X-Forwarded-Proto', '').split(',', 1)[0].strip().lower()
+            scheme = forwarded_proto if forwarded_proto in {'http', 'https'} else request.scheme
+            if scheme != 'https':
+                scheme = 'https'
+            notification_url = f'{scheme}://{request_host}/api/mercadopago/webhook'
 
     total_pagamento = subtotal + (frete if frete_tipo == 'Excursão' else 0)
     pedido.status = 'PAGAMENTO'
@@ -4754,13 +4778,14 @@ def checkout_pagamento():
         'description': f'Pedido Leyly #{pedido.id}',
         'payment_method_id': 'pix',
         'external_reference': str(pedido.id),
-        'notification_url': f"{public_store_url}/api/mercadopago/webhook",
         'date_of_expiration': prazo_pagamento_pedido(pedido).astimezone(FUSO_RECIFE).isoformat(timespec='milliseconds'),
         'payer': {
             'email': email_pagador,
             'first_name': current_user.nome,
         },
     }
+    if notification_url:
+        payload_pagamento['notification_url'] = notification_url
 
     try:
         sdk_mercado_pago = mercadopago.SDK(access_token)
