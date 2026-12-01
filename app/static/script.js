@@ -1688,45 +1688,159 @@ function filtrarProdutos() {
     }, 180);
 }
 
-function atualizarControlesCarrosselPromocoes() {
-    const trilha = document.getElementById('promotion-carousel-track');
-    const anterior = document.getElementById('promotion-carousel-prev');
-    const proxima = document.getElementById('promotion-carousel-next');
-    if (!trilha) return;
-
-    const maximo = Math.max(0, trilha.scrollWidth - trilha.clientWidth);
-    const haRolagem = maximo > 1;
-    if (anterior) {
-        anterior.hidden = !haRolagem;
-        anterior.disabled = !haRolagem || trilha.scrollLeft <= 1;
-    }
-    if (proxima) {
-        proxima.hidden = !haRolagem;
-        proxima.disabled = !haRolagem || trilha.scrollLeft >= maximo - 1;
-    }
-}
-
 function inicializarCarrosselPromocoes() {
     const trilha = document.getElementById('promotion-carousel-track');
-    if (!trilha) return;
+    const viewport = trilha?.parentElement;
+    if (!trilha || !viewport) return;
 
+    const slidesOriginais = Array.from(trilha.children);
     const anterior = document.getElementById('promotion-carousel-prev');
     const proxima = document.getElementById('promotion-carousel-next');
+    const controles = anterior?.parentElement;
+    const clonarSlides = () => slidesOriginais.map(slide => {
+        const clone = slide.cloneNode(true);
+        clone.setAttribute('aria-hidden', 'true');
+        clone.setAttribute('inert', '');
+        clone.inert = true;
+        clone.querySelectorAll('[id]').forEach(elemento => elemento.removeAttribute('id'));
+        clone.querySelectorAll('a, button, input, select, textarea, [tabindex]').forEach(elemento => {
+            elemento.setAttribute('tabindex', '-1');
+        });
+        return clone;
+    });
+    let clones = [];
+    let larguraLoop = 0;
+    let deslocamento = 0;
+    let pausaAte = 0;
+    let hover = false;
+    let arrastando = false;
+    let pointerAtivo = false;
+    let pointerId = null;
+    let inicioPointer = null;
+    let deslocamentoInicial = 0;
+    let bloquearCliqueAte = 0;
+    let ultimoFrame = 0;
+
+    const definirDeslocamento = valor => {
+        if (!larguraLoop) return;
+        deslocamento = ((valor % larguraLoop) + larguraLoop) % larguraLoop;
+        trilha.style.transform = `translate3d(${-deslocamento}px, 0, 0)`;
+    };
+    const configurarLoop = () => {
+        clones.forEach(clone => clone.remove());
+        clones = [];
+        larguraLoop = 0;
+        deslocamento = 0;
+        trilha.style.transform = 'translate3d(0, 0, 0)';
+
+        const primeiro = slidesOriginais[0];
+        const ultimo = slidesOriginais[slidesOriginais.length - 1];
+        const larguraOriginal = ultimo
+            ? ultimo.offsetLeft + ultimo.getBoundingClientRect().width - primeiro.offsetLeft
+            : 0;
+        const precisaMover = slidesOriginais.length > 1 && larguraOriginal > viewport.clientWidth + 1;
+        if (precisaMover) {
+            clones = clonarSlides();
+            trilha.append(...clones);
+            larguraLoop = clones[0].offsetLeft - primeiro.offsetLeft;
+        }
+
+        const semOverflow = !larguraLoop;
+        if (controles) controles.hidden = semOverflow;
+    };
     const mover = direcao => {
-        const primeiroCard = trilha.querySelector('.promotion-carousel-slide:not([hidden])');
+        if (!larguraLoop) return;
+        pausaAte = performance.now() + 2200;
+        const primeiroCard = slidesOriginais[0];
         const gap = Number.parseFloat(getComputedStyle(trilha).columnGap) || 0;
-        const passo = primeiroCard ? primeiroCard.getBoundingClientRect().width + gap : trilha.clientWidth;
-        const maximo = Math.max(0, trilha.scrollWidth - trilha.clientWidth);
-        const proximaPosicao = Math.max(0, Math.min(maximo, trilha.scrollLeft + direcao * passo));
-        trilha.scrollTo({ left: proximaPosicao, behavior: 'instant' });
-        atualizarControlesCarrosselPromocoes();
+        const passo = primeiroCard ? primeiroCard.getBoundingClientRect().width + gap : viewport.clientWidth;
+        definirDeslocamento(deslocamento + direcao * passo);
+    };
+    const finalizarPointer = evento => {
+        if (!pointerAtivo || evento.pointerId !== pointerId) return;
+        pointerAtivo = false;
+        pointerId = null;
+        inicioPointer = null;
+        viewport.classList.remove('is-dragging');
+        pausaAte = performance.now() + 1600;
+        if (arrastando) bloquearCliqueAte = performance.now() + 400;
+        arrastando = false;
     };
 
+    configurarLoop();
     anterior?.addEventListener('click', () => mover(-1));
     proxima?.addEventListener('click', () => mover(1));
-    trilha.addEventListener('scroll', () => requestAnimationFrame(atualizarControlesCarrosselPromocoes), { passive: true });
-    window.addEventListener('resize', atualizarControlesCarrosselPromocoes);
-    requestAnimationFrame(atualizarControlesCarrosselPromocoes);
+    viewport.addEventListener('mouseenter', () => { hover = true; });
+    viewport.addEventListener('mouseleave', () => { hover = false; });
+    viewport.addEventListener('focusin', () => { pausaAte = Number.POSITIVE_INFINITY; });
+    viewport.addEventListener('focusout', evento => {
+        if (!viewport.contains(evento.relatedTarget)) pausaAte = performance.now() + 1600;
+    });
+    viewport.addEventListener('pointerdown', evento => {
+        if (evento.pointerType === 'mouse' && evento.button !== 0) return;
+        pointerAtivo = true;
+        pointerId = evento.pointerId;
+        inicioPointer = { x: evento.clientX, y: evento.clientY };
+        deslocamentoInicial = deslocamento;
+        arrastando = false;
+        pausaAte = Number.POSITIVE_INFINITY;
+    });
+    window.addEventListener('pointermove', evento => {
+        if (!pointerAtivo || evento.pointerId !== pointerId || !inicioPointer) return;
+        const deltaX = evento.clientX - inicioPointer.x;
+        const deltaY = evento.clientY - inicioPointer.y;
+        if (Math.abs(deltaX) < 5 || Math.abs(deltaX) <= Math.abs(deltaY)) return;
+        arrastando = true;
+        evento.preventDefault();
+        definirDeslocamento(deslocamentoInicial - deltaX);
+    }, { passive: false });
+    window.addEventListener('pointerup', finalizarPointer);
+    window.addEventListener('pointercancel', finalizarPointer);
+    window.addEventListener('blur', () => {
+        pointerAtivo = false;
+        pointerId = null;
+        inicioPointer = null;
+        arrastando = false;
+        hover = false;
+        viewport.classList.remove('is-dragging');
+        pausaAte = performance.now() + 1200;
+    });
+    viewport.addEventListener('click', evento => {
+        if (performance.now() < bloquearCliqueAte) {
+            evento.preventDefault();
+            evento.stopPropagation();
+        }
+    }, true);
+    viewport.addEventListener('dragstart', evento => evento.preventDefault());
+    viewport.addEventListener('keydown', evento => {
+        if (evento.target !== viewport) return;
+        if (evento.key === 'ArrowLeft' || evento.key === 'ArrowRight') {
+            evento.preventDefault();
+            mover(evento.key === 'ArrowLeft' ? -1 : 1);
+        }
+    });
+    viewport.addEventListener('touchstart', () => {
+        pausaAte = Math.max(pausaAte, performance.now() + 1600);
+    }, { passive: true });
+    window.addEventListener('resize', () => requestAnimationFrame(configurarLoop), { passive: true });
+
+    const animar = agora => {
+        if (
+            ultimoFrame
+            && larguraLoop
+            && !hover
+            && !pointerAtivo
+            && agora >= pausaAte
+            && !document.hidden
+            && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ) {
+            const delta = Math.min(agora - ultimoFrame, 50);
+            definirDeslocamento(deslocamento + delta * 0.018);
+        }
+        ultimoFrame = agora;
+        requestAnimationFrame(animar);
+    };
+    requestAnimationFrame(animar);
 }
 
 function inicializarCarrosselBanner() {

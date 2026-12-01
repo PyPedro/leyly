@@ -1118,8 +1118,11 @@ def index():
     ]
 
     categoria = request.args.get('categoria', '').strip().casefold()
+    ver_todas_promocoes = request.args.get('promocoes') == '1'
     produtos = Produto.query.options(selectinload(Produto.imagens)).filter_by(ativo=True).order_by(Produto.promocao.desc(), Produto.nome.asc()).all()
-    if categoria:
+    if ver_todas_promocoes:
+        produtos = [produto for produto in produtos if produto.em_promocao]
+    elif categoria:
         categorias_legadas = {
             'conjuntos': {'conjunto-calca-top-estampado', 'conjunto-calca-top-liso', 'short-top', 'short-saia'},
             'leggings': {'calca'},
@@ -1130,8 +1133,12 @@ def index():
         produtos = [produto for produto in produtos if categoria_para_exibicao(produto) in categorias_aceitas]
 
     produtos_ordenados = produtos
-    produtos_destaque = [produto for produto in produtos_ordenados if produto.em_promocao]
-    produtos_comuns = [produto for produto in produtos_ordenados if not produto.em_promocao]
+    produtos_destaque = [] if ver_todas_promocoes else [
+        produto for produto in produtos_ordenados if produto.em_promocao
+    ]
+    produtos_comuns = produtos_ordenados if ver_todas_promocoes else [
+        produto for produto in produtos_ordenados if not produto.em_promocao
+    ]
 
     page = request.args.get('page', 1, type=int)
     per_page = 16
@@ -1155,6 +1162,7 @@ def index():
                                'iter_pages': lambda *args, **kwargs: range(1, total_paginas + 1),
                            })(),
                            produtos_destaque=produtos_destaque,
+                           ver_todas_promocoes=ver_todas_promocoes,
                            imagens_site=imagens_site,
                            imagens_hero=imagens_hero,
                            whatsapp_loja_url=link_whatsapp_cliente(current_app.config.get('WHATSAPP_LOJA')),

@@ -100,7 +100,7 @@
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
     <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet"></noscript>
     
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=42">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=43">
 </head>
 <body>
 
@@ -201,7 +201,7 @@
     {% endif %}
 
     <section id="lancamentos" class="section-heading">
-        <h1>{% if categoria_atual %}Moda fitness: {{ categoria_nome }} no atacado{% else %}Moda fitness feminina no atacado direto da fábrica{% endif %}</h1>
+        <h1>{% if ver_todas_promocoes %}Todos os produtos em promoção{% elif categoria_atual %}Moda fitness: {{ categoria_nome }} no atacado{% else %}Moda fitness feminina no atacado direto da fábrica{% endif %}</h1>
         <p>A Leyly Moda Fitness fabrica em Pernambuco e vende roupas fitness no atacado para lojistas de todo o Brasil. {% if pedido_sem_minimo %}SUA CONTA PODE COMPRAR SEM VALOR MÍNIMO.{% else %}COMPRA MÍNIMA DE R$ 330,00 EM PRODUTOS PARA ATACADO.{% endif %}</p>
     </section>
 
@@ -225,6 +225,10 @@
         {% set total_imagens = imagens_produto.itens|length + (1 if capa_disponivel else 0) %}
         <article class="product-card">
             <div class="product-img-wrapper product-gallery">
+                {% if p.desconto_ativo and p.preco_minimo_original > 0 and p.preco_minimo < p.preco_minimo_original %}
+                {% set percentual_desconto = ((p.preco_minimo_original - p.preco_minimo) / p.preco_minimo_original * 100)|round|int %}
+                <span class="promotion-discount-badge" aria-label="Desconto de {{ percentual_desconto }} por cento">-{{ percentual_desconto }}%</span>
+                {% endif %}
                 {% if caminho_principal %}
                 <button type="button" class="product-image-zoom" onclick="ampliarImagemProduto(this)" aria-label="Ampliar foto de {{ p.nome }}">
                     <img class="product-main-image" src="{{ url_for('static', filename=caminho_principal) }}" alt="{{ p.nome }}" loading="lazy" decoding="async">
@@ -327,18 +331,19 @@
                 <h2>Promoções</h2>
                 {% if produtos_destaque|length > 1 %}
                 <div class="promotion-carousel-controls" aria-label="Navegação de promoções">
-                    <button type="button" id="promotion-carousel-prev" aria-label="Promoção anterior" disabled>‹</button>
-                    <button type="button" id="promotion-carousel-next" aria-label="Próxima promoção">›</button>
+                <button type="button" id="promotion-carousel-prev" aria-label="Promoção anterior">‹</button>
+                <button type="button" id="promotion-carousel-next" aria-label="Próxima promoção">›</button>
                 </div>
                 {% endif %}
             </div>
-            <div class="promotion-carousel-viewport">
+            <div class="promotion-carousel-viewport" role="region" aria-label="Carrossel de produtos em promoção" tabindex="0">
                 <div id="promotion-carousel-track" class="promotion-carousel-track" role="list" aria-label="Produtos em promoção">
                     {% for p in produtos_destaque %}
                     <div class="promotion-carousel-slide" role="listitem">{{ render_product_card(p) }}</div>
                     {% endfor %}
                 </div>
             </div>
+            <a class="promotion-carousel-more" href="{{ url_for('main.index', promocoes=1) }}#loja">VER MAIS PRODUTOS</a>
         </section>
         {% endif %}
 
@@ -348,12 +353,14 @@
             {{ render_product_card(p) }}
             {% endfor %}
         </div>
+        {% elif ver_todas_promocoes %}
+        <p class="promotion-grid-empty" role="status">Não há produtos em promoção no momento.</p>
         {% endif %}
 
         <!-- Componente de Paginação -->
         <div class="pagination">
             {% if produtos.has_prev %}
-                <a href="{{ url_for('main.index', page=produtos.prev_num, categoria=categoria_atual or None) }}#loja" class="page-link">Anterior</a>
+                <a href="{{ url_for('main.index', page=produtos.prev_num, categoria=categoria_atual or None, promocoes=1 if ver_todas_promocoes else None) }}#loja" class="page-link">Anterior</a>
             {% else %}
                 <span class="page-link disabled">Anterior</span>
             {% endif %}
@@ -363,7 +370,7 @@
                     {% if page_num == produtos.page %}
                         <span class="page-link active">{{ page_num }}</span>
                     {% else %}
-                        <a href="{{ url_for('main.index', page=page_num, categoria=categoria_atual or None) }}#loja" class="page-link">{{ page_num }}</a>
+                        <a href="{{ url_for('main.index', page=page_num, categoria=categoria_atual or None, promocoes=1 if ver_todas_promocoes else None) }}#loja" class="page-link">{{ page_num }}</a>
                     {% endif %}
                 {% else %}
                     <span class="page-link ellipsis">...</span>
@@ -371,7 +378,7 @@
             {% endfor %}
 
             {% if produtos.has_next %}
-                <a href="{{ url_for('main.index', page=produtos.next_num, categoria=categoria_atual or None) }}#loja" class="page-link">Próxima</a>
+                <a href="{{ url_for('main.index', page=produtos.next_num, categoria=categoria_atual or None, promocoes=1 if ver_todas_promocoes else None) }}#loja" class="page-link">Próxima</a>
             {% else %}
                 <span class="page-link disabled">Próxima</span>
             {% endif %}
@@ -644,6 +651,6 @@
         const comprasAtivas = {{ 'true' if compras_ativas else 'false' }};
     </script>
     {% if config.get('ONESIGNAL_APP_ID') %}<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>{% endif %}
-    <script src="{{ url_for('static', filename='script.js') }}?v=44" defer></script>
+    <script src="{{ url_for('static', filename='script.js') }}?v=45" defer></script>
 </body>
 </html>

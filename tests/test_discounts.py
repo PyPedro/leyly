@@ -236,3 +236,25 @@ def test_carrinho_visitante_usa_o_preco_com_desconto(discounts_app):
     item = resposta.get_json()['carrinho'][0]
     assert item['preco_original'] == 505
     assert item['preco'] == 480
+
+
+def test_vitrine_carrossel_destaca_desconto_e_linka_grade_completa(discounts_app):
+    app, ids = discounts_app
+    with app.app_context():
+        produto = db.session.get(Produto, ids['percentual'])
+        produto.desconto_tipo = 'percentual'
+        produto.desconto_valor = 15
+        db.session.commit()
+
+    with app.test_client() as client:
+        vitrine = client.get('/').get_data(as_text=True)
+        grade_promocoes = client.get('/?promocoes=1').get_data(as_text=True)
+
+    assert 'id="promotion-carousel-track"' in vitrine
+    assert 'aria-label="Desconto de 15 por cento">-15%</span>' in vitrine
+    assert 'href="/?promocoes=1#loja">VER MAIS PRODUTOS</a>' in vitrine
+    assert 'id="promotion-carousel-track"' not in grade_promocoes
+    assert 'Todos os produtos em promoção' in grade_promocoes
+    assert 'Produto percentual' in grade_promocoes
+    assert 'Produto valor fixo' in grade_promocoes
+    assert 'Produto para checkout' not in grade_promocoes
