@@ -479,13 +479,18 @@ function renderizarTamanhosProduto() {
         const emCarrinho = quantidadeNoCarrinho(variante, tamanho);
         const estoqueRestante = Math.max(0, Number(tamanho.estoque || 0) - emCarrinho);
         const semPreco = Number(tamanho.preco) <= 0;
+        const precoOriginal = Number(tamanho.preco_original ?? tamanho.preco);
+        const precoAtual = Number(tamanho.preco);
+        const precoMarkup = precoOriginal > precoAtual
+            ? `<span class="size-price-group"><span class="size-price-original">De R$ ${precoOriginal.toFixed(2).replace('.', ',')}</span><strong class="size-price-current">R$ ${precoAtual.toFixed(2).replace('.', ',')} / peça</strong></span>`
+            : `R$ ${precoAtual.toFixed(2).replace('.', ',')} / peça`;
         const indisponivel = estoqueRestante === 0 || semPreco;
         return `
         <div class="size-row">
             <div class="size-row-label">
                 <span class="size-row-letter">${tamanho.nome}</span>
                 <span class="size-row-details">
-                    <span class="size-row-meta">${semPreco ? 'Preço pendente' : `R$ ${Number(tamanho.preco).toFixed(2).replace('.', ',')} / peça`}</span>
+                    <span class="size-row-meta">${semPreco ? 'Preço pendente' : precoMarkup}</span>
                     <span class="size-row-stock">Disponível: ${Math.max(0, estoqueRestante - selecionada)}</span>
                 </span>
             </div>
@@ -546,6 +551,7 @@ function criarItensSelecionadosDaGrade(itensSelecionados) {
         cor: variante.cor,
         nome: produtoTemp.nome,
         preco: Number(tamanho.preco),
+        preco_original: Number(tamanho.preco_original ?? tamanho.preco),
         quantidade,
         imagem: produtoTemp.imagem,
         estoqueMax: Number(tamanho.estoque),
@@ -868,7 +874,14 @@ function atualizarCarrinho(sincronizarServidor = true) {
                         ${grupo.imagem ? `<img src="${escaparTextoHTML(grupo.imagem)}" alt="${escaparTextoHTML(grupo.nome)}" style="width: 55px; height: 55px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border-color);">` : '<div role="img" aria-label="Sem foto cadastrada" style="width:55px;height:55px;display:grid;place-items:center;background:#f0edf1;color:#777;font-size:9px;text-align:center;border-radius:6px;border:1px solid var(--border-color);">Sem foto</div>'}
                         <div style="flex-grow: 1;">
                             <h4 style="font-size: 12px; margin: 0 0 4px 0; color: #111; line-height: 1.3;">${escaparTextoHTML(grupo.nome)} <span style="font-size: 10px; color: #666;">· REF ${escaparTextoHTML(grupo.referencia)}</span></h4>
-                            <span style="font-size: 11px; color: #666;">${grupo.tamanhos.map(t => `${t.cor || 'Cor não definida'} · ${t.tamanho}: R$ ${t.preco.toFixed(2).replace('.', ',')}`).join(' · ')}</span>
+                            <span style="font-size: 11px; color: #666;">${grupo.tamanhos.map(t => {
+                                const preco = Number(t.preco || 0);
+                                const precoOriginal = Number(t.preco_original || preco);
+                                const precoTexto = precoOriginal > preco
+                                    ? `<s class="cart-item-price-original">R$ ${precoOriginal.toFixed(2).replace('.', ',')}</s> <strong>R$ ${preco.toFixed(2).replace('.', ',')}</strong>`
+                                    : `R$ ${preco.toFixed(2).replace('.', ',')}`;
+                                return `${t.cor || 'Cor não definida'} · ${t.tamanho}: ${precoTexto}`;
+                            }).join(' · ')}</span>
                         </div>
                         <div style="text-align: right;">
                             <strong style="font-size: 13px; color: var(--brand-purple);">R$ ${grupo.totalValor.toFixed(2).replace('.', ',')}</strong>
@@ -954,7 +967,12 @@ function sincronizarCarrinhoServidor(atividadeCliente = true) {
                                 mesmaVariacaoCarrinho(itemSalvo, item)
                             );
                             return itemServidor
-                                ? { ...item, preco: Number(itemServidor.preco), referencia: itemServidor.referencia || item.referencia }
+                                ? {
+                                    ...item,
+                                    preco: Number(itemServidor.preco),
+                                    preco_original: Number(itemServidor.preco_original ?? itemServidor.preco),
+                                    referencia: itemServidor.referencia || item.referencia,
+                                }
                                 : item;
                         });
                         salvarCarrinhoLocal();
@@ -1043,6 +1061,7 @@ function sincronizarCarrinhoVisitante(atividadeCliente = true) {
                         ? {
                             ...item,
                             preco: Number(itemServidor.preco),
+                            preco_original: Number(itemServidor.preco_original ?? itemServidor.preco),
                             referencia: itemServidor.referencia || item.referencia,
                             estoqueMax: Number(itemServidor.estoqueMax ?? item.estoqueMax),
                         }
@@ -1633,9 +1652,24 @@ function filtrarProdutos() {
 
                 const preco = document.createElement('span');
                 preco.className = 'catalog-search-price';
-                preco.textContent = produto.preco_minimo > 0
-                    ? `A partir de R$ ${Number(produto.preco_minimo).toFixed(2).replace('.', ',')}`
-                    : 'Preço pendente';
+                if (produto.desconto_ativo && Number(produto.preco_minimo_original) > Number(produto.preco_minimo)) {
+                    const precoOriginal = document.createElement('span');
+                    precoOriginal.className = 'catalog-search-price-original';
+                    precoOriginal.textContent = `De R$ ${Number(produto.preco_minimo_original).toFixed(2).replace('.', ',')}`;
+                    const precoComDesconto = document.createElement('strong');
+                    precoComDesconto.className = 'catalog-search-price-current';
+                    precoComDesconto.textContent = `A partir de R$ ${Number(produto.preco_minimo).toFixed(2).replace('.', ',')}`;
+                    const economia = document.createElement('span');
+                    economia.className = 'catalog-search-discount-badge';
+                    economia.textContent = produto.desconto_tipo === 'percentual'
+                        ? `-${Number(produto.desconto_valor).toFixed(2).replace('.', ',')}%`
+                        : `- R$ ${Number(produto.desconto_valor).toFixed(2).replace('.', ',')}`;
+                    preco.append(precoOriginal, precoComDesconto, economia);
+                } else {
+                    preco.textContent = produto.preco_minimo > 0
+                        ? `A partir de R$ ${Number(produto.preco_minimo).toFixed(2).replace('.', ',')}`
+                        : 'Preço pendente';
+                }
 
                 botao.append(imagem, texto, preco);
                 botao.addEventListener('click', () => {

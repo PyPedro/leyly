@@ -364,6 +364,10 @@
         .stock-history-table th { position: sticky; top: 0; background: #f8fafc; color: var(--text-main); }
         .stock-product-actions { display: flex; justify-content: flex-end; gap: 6px; }
         .stock-product-actions .btn-primary { width: 34px; min-width: 34px; height: 34px; min-height: 34px; justify-content: center; padding: 6px; border-radius: 6px; box-shadow: none; }
+        .stock-product-select { display: grid; width: 44px; height: 44px; flex: 0 0 44px; place-items: center; border-radius: 8px; cursor: pointer; }
+        .stock-product-select:hover, .stock-product-select:focus-within { background: #eff6ff; }
+        .stock-product-select input { width: 20px; height: 20px; accent-color: var(--brand-blue); cursor: pointer; }
+        .stock-product-discount { display: block; width: fit-content; margin-top: 4px; padding: 2px 6px; border-radius: 999px; background: #f3e8ff; color: #6b21a8; font-size: 9px; font-weight: 800; }
         .stock-search { margin-bottom: 10px; }
         .stock-search label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
         .stock-search input { width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; background: #fff; color: var(--text-main); font: inherit; font-size: 13px; }
@@ -395,6 +399,38 @@
         .stock-promo-result:disabled { cursor: default; opacity: .7; }
         .stock-product-actions { flex-wrap: wrap; }
         .stock-product-actions .btn-primary { width: auto; min-width: 44px; min-height: 44px; }
+        .stock-product-actions .stock-discount-action { padding: 8px 10px; background: var(--purple); font-size: 10px; letter-spacing: .2px; text-transform: none; }
+        .stock-product-actions .stock-discount-remove { padding: 8px 10px; background: #64748b; font-size: 10px; letter-spacing: .2px; text-transform: none; }
+        .stock-discount-selection-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+        .stock-discount-selection-toolbar > span { margin-right: auto; color: var(--text-muted); font-size: 12px; font-weight: 700; }
+        .stock-discount-selection-toolbar button { min-height: 44px; padding: 8px 12px; font-size: 10px; letter-spacing: .2px; text-transform: none; }
+        .stock-discount-bulk-bar { position: fixed; z-index: 900; right: 12px; bottom: 12px; left: 12px; display: flex; width: min(100% - 24px, 900px); align-items: center; justify-content: space-between; gap: 12px; margin: 0 auto; padding: 12px 14px; border: 1px solid #dbeafe; border-radius: 14px; background: rgba(255,255,255,.97); box-shadow: 0 12px 36px rgba(15,23,42,.2); backdrop-filter: blur(12px); }
+        .stock-discount-bulk-bar[hidden] { display: none; }
+        .stock-discount-bulk-bar > span { color: var(--text-main); font-size: 12px; white-space: nowrap; }
+        .stock-discount-bulk-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        .stock-discount-bulk-actions button { min-height: 44px; justify-content: center; padding: 9px 14px; font-size: 10px; letter-spacing: .2px; text-transform: none; }
+        .discount-modal-overlay { z-index: 2500; padding: 12px; }
+        .discount-modal-content { width: min(520px, 100%); max-height: calc(100dvh - 24px); padding: 24px; }
+        .discount-modal-content h2 { margin: 0 42px 6px 0; color: var(--text-main); font-size: 19px; }
+        .discount-modal-description { margin: 0 0 18px; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+        .discount-form-grid { display: grid; grid-template-columns: minmax(100px, .7fr) minmax(0, 1fr); align-items: center; gap: 10px; }
+        .discount-form-grid > label { color: var(--text-main); font-size: 12px; font-weight: 700; }
+        .discount-value-field { position: relative; }
+        .discount-value-field input { padding-right: 44px; }
+        .discount-value-field > span { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); color: var(--text-muted); font-size: 12px; font-weight: 700; pointer-events: none; }
+        .discount-preview { display: grid; gap: 8px; margin-top: 16px; padding: 12px; border: 1px solid #e9d5ff; border-radius: 9px; background: #faf5ff; color: var(--text-main); font-size: 11px; }
+        .discount-preview > strong { color: #6b21a8; }
+        #discount-preview-list { display: grid; gap: 7px; }
+        .discount-preview-row { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+        .discount-preview-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+        .discount-preview-prices { display: grid; gap: 2px; flex: 0 0 auto; text-align: right; }
+        .discount-preview-prices s { color: #777; font-size: 10px; }
+        .discount-preview-prices strong { color: #6b21a8; font-size: 12px; }
+        .discount-modal-feedback { min-height: 18px; margin: 10px 0 0; color: var(--danger); font-size: 11px; line-height: 1.4; }
+        .discount-modal-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+        .discount-modal-actions button { min-height: 44px; justify-content: center; padding: 9px 14px; font-size: 10px; letter-spacing: .2px; text-transform: none; }
+        .discount-modal-actions #discount-save-button { background: var(--purple); }
+        body.has-stock-discount-selection { padding-bottom: 124px; }
         .image-dropzone { position: relative; display: grid; justify-items: center; gap: 7px; min-height: 104px; padding: 18px; border: 1.5px dashed var(--border); border-radius: 7px; background: #f8fafc; color: var(--text-muted); text-align: center; font-size: 12px; cursor: pointer; transition: border-color .18s, background .18s, color .18s; }
         .image-dropzone:hover, .image-dropzone.is-dragging, .image-dropzone:focus-within { border-color: var(--brand-blue); background: #eff6ff; color: var(--text-main); }
         .image-dropzone svg { width: 25px; height: 25px; color: var(--brand-blue); }
@@ -519,6 +555,16 @@
             .stock-zero-panel { grid-template-columns: minmax(0, 1fr); padding: 12px; }
             .stock-zero-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
             .stock-zero-actions button { width: 100%; justify-content: space-between; }
+            .stock-discount-selection-toolbar > span { flex-basis: 100%; }
+            .stock-discount-selection-toolbar button { flex: 1 1 130px; }
+            .stock-discount-bulk-bar { bottom: max(10px, env(safe-area-inset-bottom)); align-items: stretch; flex-direction: column; gap: 8px; padding: 10px; }
+            .stock-discount-bulk-bar > span { text-align: center; }
+            .stock-discount-bulk-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .stock-discount-bulk-actions button { width: 100%; padding: 8px 6px; }
+            .discount-modal-content { padding: 20px 16px 16px; }
+            .discount-modal-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .discount-modal-actions button { width: 100%; }
+            .discount-modal-actions #discount-remove-button { grid-column: 1 / -1; }
             .stock-product-actions { justify-content: flex-start; gap: 8px; }
             .stock-product-actions .btn-primary { width: auto; min-width: 44px; min-height: 44px; padding: 8px 11px; }
             .stock-history-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
@@ -859,6 +905,12 @@
             </div>
             <p id="stock-zero-feedback" class="stock-operation-feedback" role="status" aria-live="polite"></p>
         </section>
+        <div class="stock-discount-selection-toolbar">
+            <span id="stock-discount-selection-summary" aria-live="polite">0 produtos selecionados</span>
+            <button type="button" class="btn-primary btn-outline" onclick="selecionarProdutosFiltrados()">Selecionar exibidos</button>
+            <button type="button" class="btn-primary btn-outline" onclick="limparSelecaoDescontos()">Limpar seleção</button>
+        </div>
+        <p id="stock-discount-feedback" class="stock-operation-feedback" role="status" aria-live="polite"></p>
         <div id="estoque-lista" class="stock-groups" aria-label="Produtos e estoque">
             <section class="stock-group" aria-labelledby="stock-promotions-title">
                 <div class="stock-group-heading">
@@ -882,6 +934,13 @@
             </section>
         </div>
         <p id="estoque-sem-resultados" class="stock-empty" hidden>Nenhum produto cadastrado.</p>
+        <div id="stock-discount-bulk-bar" class="stock-discount-bulk-bar" role="region" aria-label="Ações em lote de desconto" hidden>
+            <span><strong id="stock-discount-selected-count">0</strong> produtos selecionados</span>
+            <div class="stock-discount-bulk-actions">
+                <button type="button" class="btn-primary" onclick="abrirModalDescontoLote()">Aplicar desconto</button>
+                <button id="stock-discount-bulk-remove" type="button" class="btn-primary btn-outline" onclick="removerDescontoSelecionados()">Remover desconto</button>
+            </div>
+        </div>
     </div>
 
     <!-- PÁGINA 4: IMAGENS DO SITE -->
@@ -1052,6 +1111,36 @@
         </div>
     </div>
 
+    <div id="modalDescontoProduto" class="modal-overlay discount-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="discount-modal-title" onclick="if (event.target === this) fecharModalDesconto()">
+        <div class="modal-content discount-modal-content">
+            <button type="button" class="modal-close" onclick="fecharModalDesconto()" aria-label="Fechar desconto">✕</button>
+            <h2 id="discount-modal-title">Aplicar desconto</h2>
+            <p id="discount-modal-description" class="discount-modal-description"></p>
+            <div class="discount-form-grid">
+                <label for="discount-type">Tipo de desconto</label>
+                <select id="discount-type" class="form-control" onchange="previsualizarDesconto()">
+                    <option value="percentual">Percentual (%)</option>
+                    <option value="valor">Valor fixo (R$)</option>
+                </select>
+                <label for="discount-value">Desconto</label>
+                <div class="discount-value-field">
+                    <input id="discount-value" type="number" class="form-control" min="0.01" step="0.01" inputmode="decimal" oninput="previsualizarDesconto()" aria-describedby="discount-preview">
+                    <span id="discount-value-suffix">%</span>
+                </div>
+            </div>
+            <div id="discount-preview" class="discount-preview" aria-live="polite">
+                <strong>Prévia do menor preço:</strong>
+                <div id="discount-preview-list"></div>
+            </div>
+            <p id="discount-modal-feedback" class="discount-modal-feedback" role="status" aria-live="polite"></p>
+            <div class="discount-modal-actions">
+                <button id="discount-remove-button" type="button" class="btn-primary btn-outline" onclick="removerDescontoModal()" hidden>Remover desconto</button>
+                <button type="button" class="btn-primary btn-outline" onclick="fecharModalDesconto()">Cancelar</button>
+                <button id="discount-save-button" type="button" class="btn-primary" onclick="salvarDesconto()">Aplicar desconto</button>
+            </div>
+        </div>
+    </div>
+
     {% endif %}
 
     <!-- MODAL: DETALHES DO PEDIDO (AUTOMAÇÃO DE EXPEDIÇÃO) -->
@@ -1196,6 +1285,10 @@
         let requisicaoCarrinhosAbandonados = 0;
         let bancoDePedidos = {}; 
         let bancoDeProdutos = {};
+        let produtosSelecionadosDesconto = new Set();
+        let idsModalDesconto = [];
+        let modoModalDesconto = 'individual';
+        let modalDescontoSalvando = false;
         let itensEdicaoPedido = [];
         let resultadosBuscaProdutosPedido = [];
         let temporizadorBuscaProdutosPedido = null;
@@ -2875,7 +2968,53 @@
             const imagensHtml = imagensPreview.map((url, indice) => `<img class="stock-product-preview" src="/static/${escaparHtml(url)}" alt="Foto ${indice + 1} de ${escaparHtml(produto.nome)}" loading="lazy" onerror="this.hidden=true">`).join('');
             const acaoPromocao = produto.promocao ? 'Remover promoção' : 'Promover';
             const corAcaoPromocao = produto.promocao ? '#64748b' : 'var(--purple)';
-            return `<details class="stock-product" data-search="${termoBusca}"><summary class="stock-product-summary"><span class="stock-product-identity"><span class="stock-product-images">${imagensHtml}</span><span class="stock-product-code">${escaparHtml(produto.codigo || '-')}</span></span><span class="stock-product-heading"><span class="stock-product-name">${escaparHtml(produto.nome)}${produto.ativo ? '' : ' · Inativo'}</span><span class="stock-product-meta">${resumo}</span></span><span class="stock-product-meta stock-product-desktop-meta">Ver estoque</span><svg class="stock-product-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="stock-product-content"><div class="stock-product-detail-top"><span class="stock-detail-title">Estoque por cor e tamanho</span><div class="stock-product-actions"><button type="button" onclick="alternarAtivoProduto(${produto.id}, ${!produto.ativo}, this)" class="btn-primary" style="background: ${produto.ativo ? '#64748b' : 'var(--success)'};" aria-label="${produto.ativo ? 'Inativar' : 'Ativar'} produto ${escaparHtml(produto.codigo || '')}">${produto.ativo ? 'Inativar' : 'Ativar'}</button><button type="button" onclick="alterarPromocaoEstoque(${produto.id}, ${!produto.promocao}, this)" class="btn-primary" style="background: ${corAcaoPromocao};">${acaoPromocao}</button><button type="button" onclick="abrirModalEditarProduto(${produto.id})" class="btn-primary" style="background: var(--warning);" title="Editar produto" aria-label="Editar produto ${escaparHtml(produto.codigo || '')}">✏️</button><button type="button" onclick="excluirProduto(${produto.id})" class="btn-primary" style="background: var(--danger);" title="Excluir produto" aria-label="Excluir produto ${escaparHtml(produto.codigo || '')}">🗑️</button></div></div><div class="stock-variant-list"><div class="stock-variant-heading"><span>Cor</span><span>Tamanho / unidades</span></div>${variantesHtml || '<span class="stock-size-value">Sem grade cadastrada</span>'}</div></div></details>`;
+            const descontoLabel = produto.desconto_tipo === 'percentual'
+                ? `-${Number(produto.desconto_valor).toFixed(2).replace('.', ',')}%`
+                : `- R$ ${Number(produto.desconto_valor).toFixed(2).replace('.', ',')}`;
+            const discountBadge = produto.desconto_ativo
+                ? `<span class="stock-product-discount">${descontoLabel}</span>`
+                : '';
+            const selecionado = produtosSelecionadosDesconto.has(Number(produto.id));
+            const acaoDesconto = produto.desconto_ativo ? 'Editar desconto' : 'Aplicar desconto';
+            const botaoRemoverDesconto = produto.desconto_ativo
+                ? `<button type="button" class="btn-primary stock-discount-remove" onclick="removerDescontoProduto(${Number(produto.id)})">Remover desconto</button>`
+                : '';
+            return `
+                <details class="stock-product" data-search="${termoBusca}">
+                    <summary class="stock-product-summary">
+                        <span class="stock-product-identity">
+                            <label class="stock-product-select" aria-label="Selecionar produto para desconto" onclick="event.stopPropagation()">
+                                <input type="checkbox" class="stock-discount-checkbox" data-product-id="${Number(produto.id)}" aria-label="Selecionar ${escaparHtml(produto.nome)} para desconto" ${selecionado ? 'checked' : ''} onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" onchange="selecionarProdutoDesconto(this)">
+                            </label>
+                            <span class="stock-product-images">${imagensHtml}</span>
+                            <span class="stock-product-code">${escaparHtml(produto.codigo || '-')}</span>
+                        </span>
+                        <span class="stock-product-heading">
+                            <span class="stock-product-name">${escaparHtml(produto.nome)}${produto.ativo ? '' : ' · Inativo'}</span>
+                            <span class="stock-product-meta">${resumo}</span>
+                            ${discountBadge}
+                        </span>
+                        <span class="stock-product-meta stock-product-desktop-meta">Ver estoque</span>
+                        <svg class="stock-product-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </summary>
+                    <div class="stock-product-content">
+                        <div class="stock-product-detail-top">
+                            <span class="stock-detail-title">Estoque por cor e tamanho</span>
+                            <div class="stock-product-actions">
+                                <button type="button" onclick="alternarAtivoProduto(${produto.id}, ${!produto.ativo}, this)" class="btn-primary" style="background: ${produto.ativo ? '#64748b' : 'var(--success)'};" aria-label="${produto.ativo ? 'Inativar' : 'Ativar'} produto ${escaparHtml(produto.codigo || '')}">${produto.ativo ? 'Inativar' : 'Ativar'}</button>
+                                <button type="button" onclick="alterarPromocaoEstoque(${produto.id}, ${!produto.promocao}, this)" class="btn-primary" style="background: ${corAcaoPromocao};">${acaoPromocao}</button>
+                                <button type="button" class="btn-primary stock-discount-action" onclick="abrirModalDesconto(${Number(produto.id)})">${acaoDesconto}</button>
+                                ${botaoRemoverDesconto}
+                                <button type="button" onclick="abrirModalEditarProduto(${produto.id})" class="btn-primary" style="background: var(--warning);" title="Editar produto" aria-label="Editar produto ${escaparHtml(produto.codigo || '')}">✏️</button>
+                                <button type="button" onclick="excluirProduto(${produto.id})" class="btn-primary" style="background: var(--danger);" title="Excluir produto" aria-label="Excluir produto ${escaparHtml(produto.codigo || '')}">🗑️</button>
+                            </div>
+                        </div>
+                        <div class="stock-variant-list">
+                            <div class="stock-variant-heading"><span>Cor</span><span>Tamanho / unidades</span></div>
+                            ${variantesHtml || '<span class="stock-size-value">Sem grade cadastrada</span>'}
+                        </div>
+                    </div>
+                </details>`;
         }
 
         async function carregarEstoque() {
@@ -2887,8 +3026,12 @@
 
                 bancoDeProdutos = {};
                 produtos.forEach(produto => { bancoDeProdutos[produto.id] = produto; });
-                const promocionais = produtos.filter(produto => produto.promocao);
-                const regulares = produtos.filter(produto => !produto.promocao);
+                const idsDisponiveis = new Set(produtos.map(produto => Number(produto.id)));
+                produtosSelecionadosDesconto = new Set(
+                    Array.from(produtosSelecionadosDesconto).filter(id => idsDisponiveis.has(id))
+                );
+                const promocionais = produtos.filter(produto => produto.promocao || produto.desconto_ativo);
+                const regulares = produtos.filter(produto => !produto.promocao && !produto.desconto_ativo);
                 document.getElementById('estoque-promocoes-lista').innerHTML = promocionais.map(renderizarProdutoEstoque).join('');
                 document.getElementById('estoque-regulares-lista').innerHTML = regulares.map(renderizarProdutoEstoque).join('');
                 document.getElementById('stock-promotion-count').textContent = promocionais.length;
@@ -2897,6 +3040,7 @@
                 mensagemPromocao.textContent = '';
                 estoqueCarregado = true;
                 atualizarContagemProdutosZerados();
+                atualizarSelecaoDescontos();
                 filtrarEstoque();
                 return true;
             } catch (erro) {
@@ -2907,6 +3051,237 @@
                 atualizarContagemProdutosZerados();
                 return false;
             }
+        }
+
+        function formatarPrecoDesconto(valor) {
+            return `R$ ${Number(valor).toFixed(2).replace('.', ',')}`;
+        }
+
+        function atualizarSelecaoDescontos() {
+            document.querySelectorAll('.stock-discount-checkbox').forEach(checkbox => {
+                checkbox.checked = produtosSelecionadosDesconto.has(Number(checkbox.dataset.productId));
+            });
+            const quantidade = produtosSelecionadosDesconto.size;
+            document.getElementById('stock-discount-selection-summary').textContent = `${quantidade} produto(s) selecionado(s)`;
+            document.getElementById('stock-discount-selected-count').textContent = quantidade;
+            document.getElementById('stock-discount-bulk-bar').hidden = quantidade === 0;
+            document.body.classList.toggle('has-stock-discount-selection', quantidade > 0);
+            const haDescontos = Array.from(produtosSelecionadosDesconto)
+                .some(id => bancoDeProdutos[id]?.desconto_ativo);
+            document.getElementById('stock-discount-bulk-remove').disabled = !haDescontos;
+        }
+
+        function selecionarProdutoDesconto(checkbox) {
+            const produtoId = Number(checkbox.dataset.productId);
+            if (checkbox.checked) produtosSelecionadosDesconto.add(produtoId);
+            else produtosSelecionadosDesconto.delete(produtoId);
+            atualizarSelecaoDescontos();
+        }
+
+        function selecionarProdutosFiltrados() {
+            document.querySelectorAll('#estoque-lista .stock-product:not([hidden]) .stock-discount-checkbox').forEach(checkbox => {
+                produtosSelecionadosDesconto.add(Number(checkbox.dataset.productId));
+            });
+            atualizarSelecaoDescontos();
+        }
+
+        function limparSelecaoDescontos() {
+            produtosSelecionadosDesconto.clear();
+            atualizarSelecaoDescontos();
+        }
+
+        function abrirModalDesconto(produtoId) {
+            const produto = bancoDeProdutos[produtoId];
+            if (!produto) return;
+            modoModalDesconto = 'individual';
+            idsModalDesconto = [Number(produtoId)];
+            document.getElementById('discount-modal-title').textContent = produto.desconto_ativo ? 'Editar desconto' : 'Aplicar desconto';
+            document.getElementById('discount-modal-description').textContent = `${produto.nome}${produto.codigo ? ` · REF ${produto.codigo}` : ''}`;
+            document.getElementById('discount-type').value = produto.desconto_ativo ? produto.desconto_tipo : 'percentual';
+            document.getElementById('discount-value').value = produto.desconto_ativo ? produto.desconto_valor : '';
+            document.getElementById('discount-remove-button').hidden = !produto.desconto_ativo;
+            document.getElementById('discount-modal-feedback').textContent = '';
+            document.getElementById('modalDescontoProduto').style.display = 'flex';
+            previsualizarDesconto();
+            window.setTimeout(() => document.getElementById('discount-value').focus(), 0);
+        }
+
+        function abrirModalDescontoLote() {
+            idsModalDesconto = Array.from(produtosSelecionadosDesconto)
+                .filter(id => bancoDeProdutos[id]);
+            if (!idsModalDesconto.length) return;
+            modoModalDesconto = 'lote';
+            const produtos = idsModalDesconto.map(id => bancoDeProdutos[id]);
+            const primeiro = produtos[0];
+            const mesmaConfiguracao = produtos.every(produto => (
+                produto.desconto_ativo
+                && produto.desconto_tipo === primeiro.desconto_tipo
+                && Number(produto.desconto_valor) === Number(primeiro.desconto_valor)
+            ));
+            document.getElementById('discount-modal-title').textContent = 'Aplicar desconto em lote';
+            document.getElementById('discount-modal-description').textContent = `${idsModalDesconto.length} produto(s) selecionado(s). O desconto será calculado para cada preço e tamanho.`;
+            document.getElementById('discount-type').value = mesmaConfiguracao ? primeiro.desconto_tipo : 'percentual';
+            document.getElementById('discount-value').value = mesmaConfiguracao ? primeiro.desconto_valor : '';
+            document.getElementById('discount-remove-button').hidden = !produtos.some(produto => produto.desconto_ativo);
+            document.getElementById('discount-modal-feedback').textContent = '';
+            document.getElementById('modalDescontoProduto').style.display = 'flex';
+            previsualizarDesconto();
+            window.setTimeout(() => document.getElementById('discount-value').focus(), 0);
+        }
+
+        function calcularPrecoPrevisto(precoOriginal, tipo, valor) {
+            const preco = tipo === 'percentual'
+                ? precoOriginal * (1 - valor / 100)
+                : precoOriginal - valor;
+            return Math.round((preco + Number.EPSILON) * 100) / 100;
+        }
+
+        function previsualizarDesconto() {
+            const tipo = document.getElementById('discount-type').value;
+            const valor = Number(document.getElementById('discount-value').value);
+            const sufixo = document.getElementById('discount-value-suffix');
+            const feedback = document.getElementById('discount-modal-feedback');
+            const lista = document.getElementById('discount-preview-list');
+            const botaoSalvar = document.getElementById('discount-save-button');
+            const produtos = idsModalDesconto.map(id => bancoDeProdutos[id]).filter(Boolean);
+            sufixo.textContent = tipo === 'percentual' ? '%' : 'R$';
+            document.getElementById('discount-value').max = tipo === 'percentual' ? '99.99' : '';
+            lista.replaceChildren();
+
+            let erro = '';
+            if (!produtos.length) erro = 'Não há produtos selecionados para atualizar.';
+            else if (!Number.isFinite(valor) || valor <= 0) erro = 'Informe um desconto maior que zero.';
+            else if (tipo === 'percentual' && valor >= 100) erro = 'O percentual deve ser menor que 100%.';
+
+            const produtosComPreco = produtos.map(produto => {
+                const original = Number(produto.preco_minimo_original || 0);
+                const final = Number.isFinite(valor) && valor > 0
+                    ? calcularPrecoPrevisto(original, tipo, valor)
+                    : original;
+                if (original <= 0 && !erro) erro = `O produto ${produto.codigo || produto.nome} não tem preço válido.`;
+                else if (tipo === 'valor' && valor >= original && !erro) erro = `O desconto fixo deve ser menor que o menor preço de ${produto.codigo || produto.nome}.`;
+                else if (final <= 0 && !erro) erro = `O desconto deixaria o menor preço de ${produto.codigo || produto.nome} zerado.`;
+                return { produto, original, final };
+            });
+
+            produtosComPreco.slice(0, 5).forEach(({ produto, original, final }) => {
+                const linha = document.createElement('div');
+                linha.className = 'discount-preview-row';
+                const nome = document.createElement('span');
+                nome.textContent = `${produto.codigo ? `REF ${produto.codigo} · ` : ''}${produto.nome}`;
+                const precos = document.createElement('span');
+                precos.className = 'discount-preview-prices';
+                const originalTexto = document.createElement('s');
+                originalTexto.textContent = `De ${formatarPrecoDesconto(original)}`;
+                const finalTexto = document.createElement('strong');
+                finalTexto.textContent = `Por ${formatarPrecoDesconto(final)}`;
+                precos.append(originalTexto, finalTexto);
+                linha.append(nome, precos);
+                lista.appendChild(linha);
+            });
+            if (produtos.length > 5) {
+                const restante = document.createElement('span');
+                restante.textContent = `e mais ${produtos.length - 5} produto(s)`;
+                lista.appendChild(restante);
+            }
+            feedback.textContent = erro;
+            botaoSalvar.disabled = Boolean(erro) || modalDescontoSalvando;
+        }
+
+        function fecharModalDesconto() {
+            document.getElementById('modalDescontoProduto').style.display = 'none';
+            idsModalDesconto = [];
+            modoModalDesconto = 'individual';
+        }
+
+        async function enviarDescontoProdutos(ids, dados) {
+            const status = document.getElementById('stock-discount-feedback');
+            const mensagemConfirmacao = dados.remover
+                ? `Remover o desconto de ${ids.length} produto(s)?`
+                : `Aplicar este desconto em ${ids.length} produto(s)?`;
+            if (ids.length > 1 && !window.confirm(mensagemConfirmacao)) return false;
+
+            const controles = Array.from(document.querySelectorAll(
+                '.stock-discount-selection-toolbar button, .stock-discount-bulk-actions button, .stock-product-actions .stock-discount-action, .stock-product-actions .stock-discount-remove'
+            ));
+            const estadosDesabilitados = controles.map(controle => controle.disabled);
+            controles.forEach(controle => { controle.disabled = true; });
+            modalDescontoSalvando = true;
+            const salvando = document.getElementById('discount-save-button');
+            const removerModal = document.getElementById('discount-remove-button');
+            salvando.disabled = true;
+            removerModal.disabled = true;
+            document.getElementById('modalDescontoProduto').setAttribute('aria-busy', 'true');
+            status.style.color = 'var(--text-muted)';
+            status.textContent = `Salvando desconto em ${ids.length} produto(s)...`;
+
+            try {
+                const resposta = await fetch('/api/admin/produtos/desconto', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ produto_ids: ids, ...dados }),
+                });
+                const retorno = await resposta.json();
+                if (!resposta.ok || !retorno.sucesso) throw new Error(retorno.mensagem || 'Não foi possível salvar o desconto.');
+                ids.forEach(id => produtosSelecionadosDesconto.delete(id));
+                const recarregado = await carregarEstoque();
+                status.style.color = recarregado ? 'var(--success)' : 'var(--danger)';
+                status.textContent = recarregado
+                    ? retorno.mensagem
+                    : `${retorno.mensagem} Recarregue o estoque para atualizar os produtos.`;
+                if (document.getElementById('modalDescontoProduto').style.display === 'flex') fecharModalDesconto();
+                return true;
+            } catch (erro) {
+                status.style.color = 'var(--danger)';
+                status.textContent = erro.message || 'Falha de comunicação ao salvar desconto.';
+                document.getElementById('discount-modal-feedback').textContent = status.textContent;
+                return false;
+            } finally {
+                controles.forEach((controle, indice) => {
+                    if (controle.isConnected) controle.disabled = estadosDesabilitados[indice];
+                });
+                modalDescontoSalvando = false;
+                document.getElementById('modalDescontoProduto').removeAttribute('aria-busy');
+                if (document.getElementById('modalDescontoProduto').style.display === 'flex') previsualizarDesconto();
+            }
+        }
+
+        async function salvarDesconto() {
+            if (!idsModalDesconto.length) return;
+            const valor = Number(document.getElementById('discount-value').value);
+            const dados = {
+                tipo: document.getElementById('discount-type').value,
+                valor,
+            };
+            await enviarDescontoProdutos([...idsModalDesconto], dados);
+        }
+
+        async function removerDescontoProdutos(ids) {
+            if (!ids.length) return false;
+            return enviarDescontoProdutos(ids, { remover: true });
+        }
+
+        async function removerDescontoProduto(produtoId) {
+            const produto = bancoDeProdutos[produtoId];
+            if (!produto?.desconto_ativo) return;
+            if (!window.confirm(`Remover o desconto de ${produto.codigo || produto.nome}?`)) return;
+            await removerDescontoProdutos([Number(produtoId)]);
+        }
+
+        async function removerDescontoSelecionados() {
+            const ids = Array.from(produtosSelecionadosDesconto)
+                .filter(id => bancoDeProdutos[id]?.desconto_ativo);
+            if (ids.length) await removerDescontoProdutos(ids);
+        }
+
+        async function removerDescontoModal() {
+            const ids = idsModalDesconto.filter(id => bancoDeProdutos[id]?.desconto_ativo);
+            if (!ids.length) return;
+            if (ids.length === 1 && modoModalDesconto === 'individual') {
+                const produto = bancoDeProdutos[ids[0]];
+                if (!window.confirm(`Remover o desconto de ${produto.codigo || produto.nome}?`)) return;
+            }
+            await removerDescontoProdutos(ids);
         }
 
         function atualizarContagemProdutosZerados() {
@@ -2976,9 +3351,10 @@
             }
 
             feedback.textContent = '';
-            resultados.innerHTML = produtos.map(produto => (
-                `<button type="button" class="stock-promo-result" data-produto-id="${Number(produto.id)}" ${produto.promocao ? 'disabled' : ''}><span><strong>REF ${escaparHtml(produto.codigo || '-')}</strong><br><small>${escaparHtml(produto.nome)}</small></span><span>${produto.promocao ? 'Já está em promoção' : '+ Adicionar'}</span></button>`
-            )).join('');
+            resultados.innerHTML = produtos.map(produto => {
+                const emPromocao = produto.promocao || produto.desconto_ativo;
+                return `<button type="button" class="stock-promo-result" data-produto-id="${Number(produto.id)}" ${emPromocao ? 'disabled' : ''}><span><strong>REF ${escaparHtml(produto.codigo || '-')}</strong><br><small>${escaparHtml(produto.nome)}</small></span><span>${emPromocao ? 'Já está em promoção' : '+ Adicionar'}</span></button>`;
+            }).join('');
         }
 
         async function alterarPromocaoEstoque(id, promocao, botao) {
@@ -3241,6 +3617,11 @@
                     }
                 });
             }
+            document.addEventListener('keydown', evento => {
+                if (evento.key === 'Escape' && document.getElementById('modalDescontoProduto').style.display === 'flex') {
+                    fecharModalDesconto();
+                }
+            });
             document.querySelectorAll('table').forEach(rotularTabelaAdmin);
             const observadorTabelas = new MutationObserver(mudancas => {
                 const tabelas = new Set();

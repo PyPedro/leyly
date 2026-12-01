@@ -1,7 +1,7 @@
 import os
 from PIL import Image, ImageOps, UnidentifiedImageError
 from flask import Blueprint, abort, render_template, request, jsonify, redirect, url_for, session, current_app, flash, has_request_context
-from app.models import Produto, ProdutoImagem, Usuario, Pedido, CarrinhoVisitante, Admin, Visita, ImagemSite, ImportacaoEstoque, ConfiguracaoLoja, EstoqueMovimento, preco_com_acrescimo
+from app.models import Produto, ProdutoImagem, Usuario, Pedido, CarrinhoVisitante, Admin, Visita, ImagemSite, ImportacaoEstoque, ConfiguracaoLoja, EstoqueMovimento, preco_com_acrescimo, preco_final_com_desconto
 from app import db
 from flask_login import login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -17,6 +17,7 @@ import math
 import secrets
 import hashlib
 import unicodedata
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -640,6 +641,14 @@ def variantes_do_produto(produto):
     ]
 
 
+def precos_para_venda(produto, preco_base):
+    preco_original = preco_com_acrescimo(preco_base)
+    return {
+        'preco_original': preco_original,
+        'preco': produto.preco_com_desconto(preco_base),
+    }
+
+
 def estoque_total_produto(produto):
     return sum(
         int(tamanho.get('estoque') or 0)
@@ -653,7 +662,10 @@ def variantes_para_venda(produto):
         {
             **variante,
             'tamanhos': [
-                {**tamanho, 'preco': preco_com_acrescimo(tamanho['preco'])}
+                {
+                    **tamanho,
+                    **precos_para_venda(produto, tamanho['preco']),
+                }
                 for tamanho in variante.get('tamanhos', [])
             ],
         }
@@ -981,7 +993,7 @@ def api_recuperar_pedido(pedido_id):
                     'referencia': produto.codigo or '-',
                     'cor': cor,
                     'tamanho': reserva['tamanho'],
-                    'preco': preco_com_acrescimo(preco_unitario),
+                    **precos_para_venda(produto, preco_unitario),
                     'quantidade': quantidade,
                 })
     except ValueError as erro:
@@ -1118,8 +1130,8 @@ def index():
         produtos = [produto for produto in produtos if categoria_para_exibicao(produto) in categorias_aceitas]
 
     produtos_ordenados = produtos
-    produtos_destaque = [produto for produto in produtos_ordenados if produto.promocao]
-    produtos_comuns = [produto for produto in produtos_ordenados if not produto.promocao]
+    produtos_destaque = [produto for produto in produtos_ordenados if produto.em_promocao]
+    produtos_comuns = [produto for produto in produtos_ordenados if not produto.em_promocao]
 
     page = request.args.get('page', 1, type=int)
     per_page = 16
@@ -1181,6 +1193,10 @@ def api_buscar_produtos():
             'codigo': produto.codigo or '-',
             'nome': produto.nome,
             'preco_minimo': produto.preco_minimo,
+            'preco_minimo_original': produto.preco_minimo_original,
+            'desconto_ativo': produto.desconto_ativo,
+            'desconto_tipo': produto.desconto_tipo if produto.desconto_ativo else None,
+            'desconto_valor': produto.desconto_valor if produto.desconto_ativo else None,
             'imagem_url': url_for('static', filename=produto.imagem_url) if imagem_disponivel(produto.imagem_url) else '',
             'variantes': variantes_com_cor_hex(variantes_para_venda(produto)),
         }
@@ -2291,7 +2307,7 @@ def api_admin_editar_pedido():
                     'nome': produto.nome,
                     'cor': variante.get('cor'),
                     'tamanho': tamanho_produto['nome'],
-                    'preco': preco_com_acrescimo(tamanho_produto.get('preco') or produto.preco),
+                    **precos_para_venda(produto, tamanho_produto.get('preco') or produto.preco),
                     'imagem': produto.imagem_url,
                     'codigo': produto.codigo or '-',
                     'referencia': produto.codigo or '-',
@@ -2340,7 +2356,7 @@ def api_admin_editar_pedido():
                 'nome': produto.nome,
                 'cor': variante.get('cor'),
                 'tamanho': tamanho_produto['nome'],
-                'preco': preco_com_acrescimo(tamanho_produto.get('preco') or produto.preco),
+                **precos_para_venda(produto, tamanho_produto.get('preco') or produto.preco),
                 'imagem': produto.imagem_url,
                 'codigo': produto.codigo or '-',
                 'referencia': produto.codigo or '-',
@@ -2805,7 +2821,7 @@ def admin_recuperar_pedido_1382():
                     f"{item['cor']} {item['tamanho']}."
                 )
 
-            preco = preco_com_acrescimo(tamanho.get('preco') or produto.preco)
+            precos = precos_para_venda(produto, tamanho.get('preco') or produto.preco)
             chave = (produto.id, chave_cor(item['cor']), tamanho['nome'].casefold())
             if chave not in estoques_por_variacao:
                 estoques_por_variacao[chave] = {
@@ -2822,7 +2838,7 @@ def admin_recuperar_pedido_1382():
                 "cor": item['cor'],
                 "tamanho": tamanho['nome'],
                 "quantidade": item['quantidade'],
-                "preco": preco,
+                **precos,
                 "referencia": produto.codigo or item['referencia'],
                 "codigo": produto.codigo or item['referencia'],
                 "imagem": produto.imagem_url,
@@ -2909,11 +2925,101 @@ def api_admin_produtos():
         "id": p.id, "codigo": p.codigo, "nome": p.nome, "categoria": categoria_para_exibicao(p), "categoria_manual": bool(p.categoria), "preco": p.preco,
         "precos": {tamanho: preco_tamanho(p, tamanho) for tamanho in ('P', 'M', 'G', 'GG')}, "grade": grade_do_produto(p), "cores": p.cores_config, "variantes": variantes_com_cor_hex(variantes_do_produto(p)), "imagem_url": p.imagem_url,
         "imagens": [{"id": imagem.id, "url": imagem.imagem_url} for imagem in p.imagens],
-        "promocao": p.promocao, "ativo": p.ativo,
+        "promocao": p.promocao, "desconto_ativo": p.desconto_ativo,
+        "desconto_tipo": p.desconto_tipo if p.desconto_ativo else None,
+        "desconto_valor": p.desconto_valor if p.desconto_ativo else None,
+        "preco_minimo": p.preco_minimo,
+        "preco_minimo_original": p.preco_minimo_original,
+        "ativo": p.ativo,
         "comprimento_cm": p.comprimento_cm, "largura_cm": p.largura_cm,
         "altura_cm": p.altura_cm, "peso_gramas": p.peso_gramas,
         "p": p.estoque_p, "m": p.estoque_m, "g": p.estoque_g, "gg": p.estoque_gg
     } for p in produtos])
+
+
+@main_bp.route('/api/admin/produtos/desconto', methods=['POST'])
+@role_required('admin')
+def api_admin_definir_desconto_produtos():
+    dados = request.get_json(silent=True) or {}
+    produto_ids = dados.get('produto_ids')
+    if (
+        not isinstance(produto_ids, list)
+        or not produto_ids
+        or len(produto_ids) > 500
+        or any(isinstance(produto_id, bool) or not isinstance(produto_id, int) or produto_id <= 0 for produto_id in produto_ids)
+    ):
+        return jsonify({"sucesso": False, "mensagem": "Selecione produtos válidos para atualizar."}), 400
+
+    produto_ids = list(dict.fromkeys(produto_ids))
+    produtos = Produto.query.filter(Produto.id.in_(produto_ids)).all()
+    if len(produtos) != len(produto_ids):
+        return jsonify({"sucesso": False, "mensagem": "Um ou mais produtos não foram encontrados."}), 404
+
+    remover = dados.get('remover', False)
+    if not isinstance(remover, bool):
+        return jsonify({"sucesso": False, "mensagem": "A opção de remoção é inválida."}), 400
+
+    if remover:
+        produtos_alterados = [
+            produto for produto in produtos
+            if produto.desconto_tipo is not None or produto.desconto_valor is not None
+        ]
+        for produto in produtos_alterados:
+            produto.desconto_tipo = None
+            produto.desconto_valor = None
+    else:
+        tipo = dados.get('tipo')
+        if not isinstance(tipo, str) or tipo not in {'percentual', 'valor'}:
+            return jsonify({"sucesso": False, "mensagem": "Escolha desconto por percentual ou valor fixo."}), 400
+        try:
+            valor = Decimal(str(dados.get('valor')))
+            if not valor.is_finite():
+                return jsonify({"sucesso": False, "mensagem": "Informe um valor de desconto válido."}), 400
+            valor_centavos = valor.quantize(Decimal('0.01'))
+        except (InvalidOperation, TypeError, ValueError):
+            return jsonify({"sucesso": False, "mensagem": "Informe um valor de desconto válido."}), 400
+        if valor != valor_centavos or valor <= 0:
+            return jsonify({"sucesso": False, "mensagem": "O desconto deve ser maior que zero e ter até duas casas decimais."}), 400
+        if tipo == 'percentual' and valor >= 100:
+            return jsonify({"sucesso": False, "mensagem": "O desconto percentual deve ser menor que 100%."}), 400
+
+        for produto in produtos:
+            precos_base = [
+                float(tamanho.get('preco') or produto.preco or 0)
+                for variante in variantes_do_produto(produto)
+                for tamanho in variante.get('tamanhos', [])
+            ]
+            precos_validos = [preco for preco in precos_base if preco > 0]
+            if not precos_validos:
+                return jsonify({"sucesso": False, "mensagem": f"O produto {produto.codigo or produto.nome} não tem preço válido para receber desconto."}), 400
+            if tipo == 'valor' and valor >= Decimal(str(produto.preco_minimo_original)):
+                return jsonify({"sucesso": False, "mensagem": f"O desconto fixo deve ser menor que o menor preço do produto {produto.codigo or produto.nome}."}), 400
+            if any(preco_final_com_desconto(preco, tipo, valor) <= 0 for preco in precos_validos):
+                return jsonify({"sucesso": False, "mensagem": f"O desconto deixaria uma variação do produto {produto.codigo or produto.nome} sem preço."}), 400
+
+        produtos_alterados = [
+            produto for produto in produtos
+            if produto.desconto_tipo != tipo
+            or not produto.desconto_ativo
+            or Decimal(str(produto.desconto_valor)) != valor
+        ]
+        for produto in produtos_alterados:
+            produto.desconto_tipo = tipo
+            produto.desconto_valor = float(valor)
+
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception('Falha ao atualizar descontos dos produtos.')
+        return jsonify({"sucesso": False, "mensagem": "Não foi possível salvar os descontos."}), 500
+
+    return jsonify({
+        "sucesso": True,
+        "quantidade": len(produtos_alterados),
+        "mensagem": f"Desconto atualizado em {len(produtos_alterados)} produto(s)." if not remover else f"Desconto removido de {len(produtos_alterados)} produto(s).",
+    })
+
 
 @main_bp.route('/api/admin/produtos/<int:produto_id>/promocao', methods=['POST'])
 def api_admin_definir_promocao(produto_id):
@@ -4182,7 +4288,7 @@ def api_carrinho_visitante():
             'imagem': url_for('static', filename=produto.imagem_url) if imagem_disponivel(produto.imagem_url) else '',
             'cor': cor,
             'tamanho': tamanho_nome,
-            'preco': preco_com_acrescimo(preco),
+            **precos_para_venda(produto, preco),
             'quantidade': quantidade,
             'estoqueMax': estoque_disponivel,
         })
@@ -4342,10 +4448,9 @@ def sync_carrinho():
             variante_configurada = next(variante for variante in variantes_do_produto(prod) if chave_cor(variante.get('cor')) == chave_cor(item.get('cor')))
             tamanho_configurado = next(tamanho for tamanho in variante_configurada.get('tamanhos', []) if tamanho['nome'].casefold() == str(item['tamanho']).casefold())
             quantidade = int(item['quantidade'])
-            preco_unitario = preco_com_acrescimo(tamanho_configurado['preco'])
             carrinho_ajustado.append({
                 **item,
-                'preco': preco_unitario,
+                **precos_para_venda(prod, tamanho_configurado['preco']),
                 'referencia': prod.codigo or '-',
             })
 
@@ -4403,7 +4508,7 @@ def api_carrinho():
         if produto:
             item['referencia'] = produto.codigo or '-'
         if tamanho:
-            item['preco'] = preco_com_acrescimo(tamanho['preco'])
+            item.update(precos_para_venda(produto, tamanho['preco']))
             estoque = int(tamanho.get('estoque', 0))
             if pedido.status in {'ABERTO', 'PAGAMENTO'}:
                 estoque += int(item.get('quantidade') or 0)
@@ -4514,7 +4619,7 @@ def checkout_pagamento():
         tamanho = next((tamanho for tamanho in (variante or {}).get('tamanhos', []) if tamanho.get('nome', '').casefold() == str(item.get('tamanho', '')).casefold()), None)
         if not tamanho or float(tamanho.get('preco') or 0) <= 0:
             return jsonify({"sucesso": False, "mensagem": f"O produto '{produto.nome}' está sem preço ou indisponível no estoque."}), 409
-        item['preco'] = preco_com_acrescimo(tamanho['preco'])
+        item.update(precos_para_venda(produto, tamanho['preco']))
     pedido.itens = json.dumps(itens_reservados)
     subtotal_centavos = sum(round(float(i['preco']) * 100) * int(i['quantidade']) for i in itens_reservados)
     subtotal = subtotal_centavos / 100

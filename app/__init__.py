@@ -179,6 +179,10 @@ def create_app():
         with db.engine.begin() as conexao:
             if 'promocao' not in colunas_produto:
                 conexao.execute(text('ALTER TABLE produto ADD COLUMN promocao BOOLEAN NOT NULL DEFAULT FALSE'))
+            if 'desconto_tipo' not in colunas_produto:
+                conexao.execute(text('ALTER TABLE produto ADD COLUMN desconto_tipo VARCHAR(20)'))
+            if 'desconto_valor' not in colunas_produto:
+                conexao.execute(text('ALTER TABLE produto ADD COLUMN desconto_valor FLOAT'))
             if 'ativo' not in colunas_produto:
                 conexao.execute(text('ALTER TABLE produto ADD COLUMN ativo BOOLEAN NOT NULL DEFAULT TRUE'))
             for coluna in ('comprimento_cm', 'largura_cm', 'altura_cm'):

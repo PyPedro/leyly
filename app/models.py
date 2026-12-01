@@ -1,7 +1,7 @@
 from app import db
 from flask_login import UserMixin
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from sqlalchemy import Boolean
 import json
 
@@ -9,6 +9,23 @@ import json
 def preco_com_acrescimo(preco):
     valor = Decimal(str(preco or 0)) * Decimal('1.01')
     return float(valor.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+
+def preco_final_com_desconto(preco_base, tipo, valor):
+    preco_original = Decimal(str(preco_com_acrescimo(preco_base)))
+    try:
+        desconto = Decimal(str(valor))
+    except (InvalidOperation, TypeError, ValueError):
+        return float(preco_original)
+    if not desconto.is_finite() or desconto <= 0:
+        return float(preco_original)
+    if tipo == 'percentual':
+        preco_final = preco_original * (Decimal('1') - desconto / Decimal('100'))
+    elif tipo == 'valor':
+        preco_final = preco_original - desconto
+    else:
+        return float(preco_original)
+    return float(max(Decimal('0'), preco_final).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
 
 
 class Produto(db.Model):
@@ -24,6 +41,8 @@ class Produto(db.Model):
     cores = db.Column(db.Text, nullable=True)
     variantes = db.Column(db.Text, nullable=True)
     promocao = db.Column(Boolean, default=False, nullable=False)
+    desconto_tipo = db.Column(db.String(20), nullable=True)
+    desconto_valor = db.Column(db.Float, nullable=True)
     ativo = db.Column(Boolean, default=True, nullable=False)
     comprimento_cm = db.Column(db.Float, nullable=True)
     largura_cm = db.Column(db.Float, nullable=True)
@@ -52,14 +71,43 @@ class Produto(db.Model):
         ]
 
     @property
-    def preco_minimo(self):
+    def desconto_ativo(self):
+        try:
+            valor = Decimal(str(self.desconto_valor))
+        except (InvalidOperation, TypeError, ValueError):
+            return False
+        return (
+            self.desconto_tipo in {'percentual', 'valor'}
+            and valor.is_finite()
+            and valor > 0
+        )
+
+    @property
+    def em_promocao(self):
+        return self.promocao or self.desconto_ativo
+
+    def preco_com_desconto(self, preco_base):
+        if not self.desconto_ativo:
+            return preco_com_acrescimo(preco_base)
+        return preco_final_com_desconto(preco_base, self.desconto_tipo, self.desconto_valor)
+
+    @property
+    def preco_minimo_original(self):
         precos = [
-            float(tamanho.get('preco') or self.preco or 0)
+            preco_com_acrescimo(float(tamanho.get('preco') or self.preco or 0))
             for variante in self.variantes_config
             for tamanho in variante.get('tamanhos', [])
         ]
-        preco_minimo = min((preco for preco in precos if preco > 0), default=0)
-        return preco_com_acrescimo(preco_minimo)
+        return min((preco for preco in precos if preco > 0), default=0)
+
+    @property
+    def preco_minimo(self):
+        precos = [
+            self.preco_com_desconto(float(tamanho.get('preco') or self.preco or 0))
+            for variante in self.variantes_config
+            for tamanho in variante.get('tamanhos', [])
+        ]
+        return min((preco for preco in precos if preco > 0), default=0)
 
     @property
     def cores_config(self):

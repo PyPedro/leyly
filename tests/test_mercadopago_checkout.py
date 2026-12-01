@@ -1014,7 +1014,7 @@ def test_compras_pausadas_bloqueiam_reserva_e_checkout():
     assert reserva.get_json()['sucesso'] is False
     assert checkout.get_json()['sucesso'] is False
     assert 'CATÁLOGO inativo temporariamente' in pagina
-    assert '<section id="inicio" class="hero-section"' in pagina
+    assert '<section class="hero-section" aria-label="Banner principal">' in pagina
     assert '<section class="category-palette"' not in pagina
     assert '<main id="loja"' not in pagina
     assert 'ALTA RENTABILIDADE PARA SEU NEGÓCIO' not in pagina

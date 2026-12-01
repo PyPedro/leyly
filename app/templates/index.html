@@ -100,7 +100,7 @@
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
     <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet"></noscript>
     
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=41">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=42">
 </head>
 <body>
 
@@ -252,12 +252,21 @@
                 {% endif %}
             </div>
             <div class="product-info">
-                {% if p.promocao %}<span class="promotion-badge">PROMOÇÃO</span>{% endif %}
+                {% if p.em_promocao %}<span class="promotion-badge">PROMOÇÃO</span>{% endif %}
                 <div class="product-brand">LEYLY FITNESS</div>
                 <h3 class="product-name">{{ p.nome }} <span style="font-size: 11px; color: #666; font-weight: 700; letter-spacing: 0.06em;">REF {{ p.codigo or '—' }}</span></h3>
                 {% if p.cores_config %}{% set cores_produto = p.cores_config %}<div class="product-colors" role="img" aria-label="{{ cores_produto|length }} cores disponíveis">{% for cor in cores_produto[:5] %}<span class="product-color-swatch" title="{{ nome_cor(cor) }}" aria-hidden="true"><span class="product-color-dot" style="--swatch-color: {{ cor_hex(cor) }}"></span></span>{% endfor %}{% if cores_produto|length > 5 %}<span class="product-color-overflow" aria-hidden="true">+{{ cores_produto|length - 5 }}</span>{% endif %}</div>{% endif %}
                 {% if p.preco_minimo > 0 %}
+                {% if p.desconto_ativo %}
+                <div class="product-price product-price-discount">
+                    <span class="product-price-original">De R$ {{ "%.2f"|format(p.preco_minimo_original) | replace('.', ',') }}</span>
+                    <span class="product-price-current">A partir de R$ {{ "%.2f"|format(p.preco_minimo) | replace('.', ',') }}</span>
+                    <span class="product-price-wholesale">(Atacado)</span>
+                    <span class="discount-price-badge">{% if p.desconto_tipo == 'percentual' %}-{{ "%.2f"|format(p.desconto_valor) | replace('.', ',') }}%{% else %}- R$ {{ "%.2f"|format(p.desconto_valor) | replace('.', ',') }}{% endif %}</span>
+                </div>
+                {% else %}
                 <div class="product-price">A partir de R$ {{ "%.2f"|format(p.preco_minimo) | replace('.', ',') }} <span style="font-size: 10px; color: #777; font-weight: 400;">(Atacado)</span></div>
+                {% endif %}
                 {% else %}
                 <div class="product-price product-price-pending">Preço pendente no estoque</div>
                 {% endif %}
@@ -635,6 +644,6 @@
         const comprasAtivas = {{ 'true' if compras_ativas else 'false' }};
     </script>
     {% if config.get('ONESIGNAL_APP_ID') %}<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>{% endif %}
-    <script src="{{ url_for('static', filename='script.js') }}?v=43" defer></script>
+    <script src="{{ url_for('static', filename='script.js') }}?v=44" defer></script>
 </body>
 </html>
