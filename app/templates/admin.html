@@ -404,7 +404,7 @@
         .stock-discount-selection-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
         .stock-discount-selection-toolbar > span { margin-right: auto; color: var(--text-muted); font-size: 12px; font-weight: 700; }
         .stock-discount-selection-toolbar button { min-height: 44px; padding: 8px 12px; font-size: 10px; letter-spacing: .2px; text-transform: none; }
-        .stock-discount-bulk-bar { position: fixed; z-index: 900; right: 12px; bottom: 12px; left: 12px; display: flex; width: min(100% - 24px, 900px); align-items: center; justify-content: space-between; gap: 12px; margin: 0 auto; padding: 12px 14px; border: 1px solid #dbeafe; border-radius: 14px; background: rgba(255,255,255,.97); box-shadow: 0 12px 36px rgba(15,23,42,.2); backdrop-filter: blur(12px); }
+        .stock-discount-bulk-bar { position: sticky; z-index: 900; top: 12px; display: flex; width: min(100% - 24px, 900px); align-items: center; justify-content: space-between; gap: 12px; margin: 0 auto 12px; padding: 12px 14px; border: 1px solid #dbeafe; border-radius: 14px; background: rgba(255,255,255,.97); box-shadow: 0 12px 36px rgba(15,23,42,.2); backdrop-filter: blur(12px); }
         .stock-discount-bulk-bar[hidden] { display: none; }
         .stock-discount-bulk-bar > span { color: var(--text-main); font-size: 12px; white-space: nowrap; }
         .stock-discount-bulk-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -557,7 +557,7 @@
             .stock-zero-actions button { width: 100%; justify-content: space-between; }
             .stock-discount-selection-toolbar > span { flex-basis: 100%; }
             .stock-discount-selection-toolbar button { flex: 1 1 130px; }
-            .stock-discount-bulk-bar { bottom: max(10px, env(safe-area-inset-bottom)); align-items: stretch; flex-direction: column; gap: 8px; padding: 10px; }
+            .stock-discount-bulk-bar { top: max(10px, env(safe-area-inset-top)); align-items: stretch; flex-direction: column; gap: 8px; padding: 10px; }
             .stock-discount-bulk-bar > span { text-align: center; }
             .stock-discount-bulk-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .stock-discount-bulk-actions button { width: 100%; padding: 8px 6px; }
@@ -893,6 +893,13 @@
                 <button class="btn-primary" onclick="document.getElementById('modalNovoProduto').style.display='flex'">+ Novo Produto</button>
             </div>
         </div>
+        <div id="stock-discount-bulk-bar" class="stock-discount-bulk-bar" role="region" aria-label="Ações em lote de desconto" hidden>
+            <span><strong id="stock-discount-selected-count">0</strong> produtos selecionados</span>
+            <div class="stock-discount-bulk-actions">
+                <button type="button" class="btn-primary" onclick="abrirModalDescontoLote()">Aplicar desconto</button>
+                <button id="stock-discount-bulk-remove" type="button" class="btn-primary btn-outline" onclick="removerDescontoSelecionados()">Remover desconto</button>
+            </div>
+        </div>
         <div class="stock-search"><label for="estoque-busca">Buscar produto por código ou nome</label><input id="estoque-busca" type="search" placeholder="Buscar por código ou produto" autocomplete="off" oninput="filtrarEstoque()" aria-controls="estoque-lista"></div>
         <section class="stock-zero-panel" aria-labelledby="stock-zero-title">
             <div>
@@ -934,13 +941,6 @@
             </section>
         </div>
         <p id="estoque-sem-resultados" class="stock-empty" hidden>Nenhum produto cadastrado.</p>
-        <div id="stock-discount-bulk-bar" class="stock-discount-bulk-bar" role="region" aria-label="Ações em lote de desconto" hidden>
-            <span><strong id="stock-discount-selected-count">0</strong> produtos selecionados</span>
-            <div class="stock-discount-bulk-actions">
-                <button type="button" class="btn-primary" onclick="abrirModalDescontoLote()">Aplicar desconto</button>
-                <button id="stock-discount-bulk-remove" type="button" class="btn-primary btn-outline" onclick="removerDescontoSelecionados()">Remover desconto</button>
-            </div>
-        </div>
     </div>
 
     <!-- PÁGINA 4: IMAGENS DO SITE -->
@@ -3971,9 +3971,6 @@
         else if (tipoAcessoAdmin === 'admin') { carregarPainelUnificado(); adicionarLinhaCor('cad_color_rows'); }
         else if (paginaAdminAtiva === 'dashboard' || paginaAdminAtiva === 'pedidos') carregarPainelUnificado();
     </script>
-    <div style="text-align: center; padding: 18px 16px 26px; font-size: 12px; color: var(--text-muted);">
-        Desenvolvido por <strong>Pedro Marinho</strong>. Um produto <strong>Optmiza</strong>.
-    </div>
     <div id="modal-erro-estoque" class="stock-error-modal fixed inset-0 z-[9999] hidden flex items-center justify-center bg-black/50" role="alertdialog" aria-modal="true" aria-labelledby="modal-erro-titulo" aria-describedby="modal-erro-mensagem">
         <div class="stock-error-card">
             <div class="stock-error-icon" aria-hidden="true">!</div>

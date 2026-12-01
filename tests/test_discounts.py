@@ -97,6 +97,8 @@ def test_admin_aplica_e_remove_descontos_em_lote_com_validacao_e_permissao(disco
         admin_page = client.get('/admin').get_data(as_text=True)
         assert 'Aplicar desconto em lote' in admin_page
         assert 'Selecionar exibidos' in admin_page
+        assert admin_page.count('Desenvolvido por') == 1
+        assert admin_page.index('id="stock-discount-bulk-bar"') < admin_page.index('id="estoque-busca"')
 
         resposta = client.post('/api/admin/produtos/desconto', json={
             'produto_ids': [ids['percentual'], ids['fixo']],
