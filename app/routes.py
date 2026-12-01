@@ -9,7 +9,7 @@ from werkzeug.utils import secure_filename
 import mercadopago
 from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import joinedload, selectinload
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import requests
 import json
 import re
@@ -638,6 +638,14 @@ def variantes_do_produto(produto):
         }
         for variante in produto.variantes_config
     ]
+
+
+def estoque_total_produto(produto):
+    return sum(
+        int(tamanho.get('estoque') or 0)
+        for variante in variantes_do_produto(produto)
+        for tamanho in variante.get('tamanhos', [])
+    )
 
 
 def variantes_para_venda(produto):
@@ -2935,6 +2943,37 @@ def api_admin_definir_ativo_produto(produto_id):
     produto.ativo = ativo
     db.session.commit()
     return jsonify({"sucesso": True, "ativo": produto.ativo})
+
+
+@main_bp.route('/api/admin/produtos/zerados/ativo', methods=['POST'])
+@role_required('admin')
+def api_admin_alterar_ativo_produtos_zerados():
+    ativo = (request.get_json(silent=True) or {}).get('ativo')
+    if not isinstance(ativo, bool):
+        return jsonify({"sucesso": False, "mensagem": "Estado do produto inválido."}), 400
+
+    produtos_zerados = [
+        produto for produto in Produto.query.all()
+        if estoque_total_produto(produto) == 0
+    ]
+    produtos_alterados = [produto for produto in produtos_zerados if produto.ativo != ativo]
+    for produto in produtos_alterados:
+        produto.ativo = ativo
+
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception('Falha ao atualizar em lote os produtos com estoque zerado.')
+        return jsonify({"sucesso": False, "mensagem": "Não foi possível atualizar os produtos sem estoque."}), 500
+
+    return jsonify({
+        "sucesso": True,
+        "ativo": ativo,
+        "quantidade": len(produtos_alterados),
+        "mensagem": f"{len(produtos_alterados)} produto(s) {'ativado(s)' if ativo else 'inativado(s)'}."
+    })
+
 
 @main_bp.route('/api/admin/importar-estoque', methods=['POST'])
 def api_admin_importar_estoque():

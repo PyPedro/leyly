@@ -78,6 +78,69 @@ def test_vendedora_so_acessa_rotas_de_expedicao(app):
         assert client.post('/api/admin/produtos/atualizar', json={}).status_code == 403
 
 
+def test_admin_pode_alterar_em_lote_apenas_produtos_com_estoque_zerado(app):
+    with app.app_context():
+        produto_variante_zerada = Produto(
+            codigo='VAR-ZERO',
+            nome='Produto variante zerada',
+            preco=10,
+            etiqueta='TESTE',
+            imagem_url='',
+            variantes=json.dumps([{'cor': 'Preto', 'tamanhos': [{'nome': 'M', 'estoque': 0}]}]),
+            ativo=True,
+        )
+        produto_grade_legada = Produto(
+            codigo='GRADE-ZERO',
+            nome='Produto grade legada',
+            preco=10,
+            etiqueta='TESTE',
+            imagem_url='',
+            grade=json.dumps([{'nome': 'P', 'estoque': 0}]),
+            ativo=False,
+        )
+        produto_com_estoque = Produto(
+            codigo='COM-ESTOQUE',
+            nome='Produto com estoque',
+            preco=10,
+            etiqueta='TESTE',
+            imagem_url='',
+            variantes=json.dumps([{'cor': 'Preto', 'tamanhos': [{'nome': 'M', 'estoque': 2}]}]),
+            ativo=True,
+        )
+        db.session.add_all([produto_variante_zerada, produto_grade_legada, produto_com_estoque])
+        db.session.commit()
+        ids = (produto_variante_zerada.id, produto_grade_legada.id, produto_com_estoque.id)
+
+    with app.test_client() as client:
+        _login(client, 'admin@leyly.com', 'senha-admin-123')
+        resposta_inativar = client.post('/api/admin/produtos/zerados/ativo', json={'ativo': False})
+        assert resposta_inativar.status_code == 200
+        assert resposta_inativar.get_json()['quantidade'] == 1
+
+        with app.app_context():
+            assert db.session.get(Produto, ids[0]).ativo is False
+            assert db.session.get(Produto, ids[1]).ativo is False
+            assert db.session.get(Produto, ids[2]).ativo is True
+
+        resposta_ativar = client.post('/api/admin/produtos/zerados/ativo', json={'ativo': True})
+        assert resposta_ativar.status_code == 200
+        assert resposta_ativar.get_json()['quantidade'] == 2
+        with app.app_context():
+            assert db.session.get(Produto, ids[0]).ativo is True
+            assert db.session.get(Produto, ids[1]).ativo is True
+            assert db.session.get(Produto, ids[2]).ativo is True
+
+
+def test_acao_em_lote_de_estoque_zero_valida_payload_e_perfil(app):
+    with app.test_client() as client:
+        _login(client, 'admin@leyly.com', 'senha-admin-123')
+        assert client.post('/api/admin/produtos/zerados/ativo', json={'ativo': 1}).status_code == 400
+
+        client.get('/admin/logout')
+        _login(client, 'vendedora@leyly.com', 'senha-vendedora-123')
+        assert client.post('/api/admin/produtos/zerados/ativo', json={'ativo': False}).status_code == 403
+
+
 def test_admin_pode_exportar_pedidos_em_pdf_com_foto_e_preco_registrado(app, monkeypatch):
     with app.app_context():
         usuario = Usuario(

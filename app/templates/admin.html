@@ -30,6 +30,8 @@
 
         .top-nav { display: inline-flex; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; vertical-align: top; background: #e2e8f0; padding: 6px; border-radius: 10px; gap: 4px; margin-bottom: 30px; box-shadow: inset 0 2px 4px rgba(0,0,0,0.02); }
         .top-nav::-webkit-scrollbar { display: none; }
+        .admin-nav-toggle { display: none; }
+        .admin-nav-items { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
         .nav-tab { flex: 0 0 auto; white-space: nowrap; background: transparent; border: none; font-size: 13px; font-weight: 600; color: #475569; cursor: pointer; padding: 10px 20px; border-radius: 8px; transition: all 0.2s ease; display: flex; align-items: center; gap: 8px; }
         .nav-tab:hover { color: var(--text-main); }
         .nav-tab.active { color: var(--brand-blue); background: #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
@@ -367,6 +369,32 @@
         .stock-search input { width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; background: #fff; color: var(--text-main); font: inherit; font-size: 13px; }
         .stock-search input:focus { outline: 2px solid rgba(37,99,235,.22); border-color: var(--brand-blue); }
         .stock-empty { padding: 18px 12px; color: var(--text-muted); text-align: center; font-size: 12px; }
+        .stock-page-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+        .stock-page-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .stock-zero-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; margin: 0 0 16px; padding: 14px; border: 1px solid var(--border); border-radius: 11px; background: #fff; }
+        .stock-zero-panel h3, .stock-group-heading h3 { margin: 0; font-size: 14px; font-weight: 800; }
+        .stock-zero-panel p, .stock-group-heading p { margin: 4px 0 0; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
+        .stock-zero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        .stock-zero-actions .btn-primary { min-height: 44px; justify-content: center; }
+        .stock-zero-actions span { display: inline-grid; min-width: 23px; height: 23px; place-items: center; margin-left: 4px; border-radius: 999px; background: rgba(15,23,42,.08); font-size: 11px; }
+        .stock-operation-feedback { grid-column: 1 / -1; min-height: 0; margin: 0; color: var(--text-muted); font-size: 12px; }
+        .stock-operation-feedback:empty { display: none; }
+        .stock-groups { display: grid; gap: 18px; min-width: 0; }
+        .stock-group { min-width: 0; }
+        .stock-group-heading { display: flex; justify-content: space-between; align-items: center; margin: 0 0 9px; }
+        .stock-group-heading h3 { display: flex; align-items: center; gap: 8px; }
+        .stock-group-heading h3 span { display: inline-grid; min-width: 24px; height: 24px; place-items: center; padding: 0 6px; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 11px; }
+        .stock-group-empty { margin: 0; padding: 12px; border: 1px dashed var(--border); border-radius: 8px; color: var(--text-muted); font-size: 12px; text-align: center; }
+        .stock-promotion-search { position: relative; display: grid; gap: 7px; margin-bottom: 10px; padding: 12px; border: 1px solid #dbeafe; border-radius: 10px; background: #f8fbff; }
+        .stock-promotion-search label { font-size: 11px; font-weight: 700; }
+        .stock-promotion-search input { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; background: #fff; color: var(--text-main); font: inherit; font-size: 13px; }
+        .stock-promotion-results { display: grid; gap: 6px; }
+        .stock-promo-result { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 7px; background: #fff; color: var(--text-main); text-align: left; cursor: pointer; }
+        .stock-promo-result:hover:not(:disabled), .stock-promo-result:focus-visible { border-color: var(--brand-blue); background: #eff6ff; }
+        .stock-promo-result small { color: var(--text-muted); }
+        .stock-promo-result:disabled { cursor: default; opacity: .7; }
+        .stock-product-actions { flex-wrap: wrap; }
+        .stock-product-actions .btn-primary { width: auto; min-width: 44px; min-height: 44px; }
         .image-dropzone { position: relative; display: grid; justify-items: center; gap: 7px; min-height: 104px; padding: 18px; border: 1.5px dashed var(--border); border-radius: 7px; background: #f8fafc; color: var(--text-muted); text-align: center; font-size: 12px; cursor: pointer; transition: border-color .18s, background .18s, color .18s; }
         .image-dropzone:hover, .image-dropzone.is-dragging, .image-dropzone:focus-within { border-color: var(--brand-blue); background: #eff6ff; color: var(--text-main); }
         .image-dropzone svg { width: 25px; height: 25px; color: var(--brand-blue); }
@@ -420,15 +448,22 @@
         .batch-print-actions p { flex-basis: 100%; margin: 0; color: #555; font-size: 13px; }
 
         @media (max-width: 699px) {
+            html, body { width: 100%; max-width: 100%; overflow-x: hidden; }
             body { padding: 12px; }
+            button { min-height: 44px; }
+            :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]), select, textarea) { min-height: 44px; max-width: 100%; }
             .top-header { align-items: stretch; }
             .top-header > div:last-child { align-items: center; }
             .top-header > div:last-child { gap: 8px !important; }
             .top-header .btn-primary { min-height: 44px; justify-content: center; padding: 10px 12px; }
             .top-header .header-titles h1 { font-size: 22px; }
             .top-header .header-titles p { max-width: 42ch; }
-            .top-nav { position: sticky; top: 0; z-index: 20; display: flex; width: calc(100% + 24px); max-width: none; margin: 0 -12px 20px; padding: 6px 12px; border-radius: 0; }
+            .top-nav { position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: minmax(0, 1fr); width: calc(100% + 24px); max-width: none; margin: 0 -12px 20px; padding: 6px 12px; border-radius: 0; }
+            .admin-nav-toggle { display: flex; width: 100%; min-height: 44px; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #d5deea; border-radius: 8px; background: #fff; color: var(--text-main); font: inherit; font-size: 13px; font-weight: 750; text-align: left; cursor: pointer; }
+            .admin-nav-items { display: none; width: 100%; max-height: calc(100dvh - 100px); overflow-y: auto; flex-direction: column; align-items: stretch; gap: 4px; }
+            .top-nav.is-open .admin-nav-items { display: flex; }
             .nav-tab { min-height: 44px; padding: 10px 14px; }
+            .admin-nav-items .nav-tab { width: 100%; justify-content: flex-start; }
             .row-kanban { scroll-snap-type: x proximity; }
             .row-kanban .kanban-col { flex-basis: min(92vw, 360px); scroll-snap-align: start; }
             .row-kanban .kanban-list { max-height: none; overflow: visible; padding: 10px; }
@@ -478,6 +513,34 @@
             .abandoned-cart-items { min-width: 0; max-width: none; }
             .abandoned-cart-recover, .abandoned-cart-whatsapp { width: 100%; min-height: 44px; }
             .abandoned-cart-feedback { padding: 28px 14px !important; border: 1px solid var(--border); border-radius: 12px; background: #fff; }
+            .stock-page-header { align-items: stretch; flex-direction: column; }
+            .stock-page-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+            .stock-page-actions > *, .stock-page-actions button { width: 100%; }
+            .stock-zero-panel { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+            .stock-zero-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+            .stock-zero-actions button { width: 100%; justify-content: space-between; }
+            .stock-product-actions { justify-content: flex-start; gap: 8px; }
+            .stock-product-actions .btn-primary { width: auto; min-width: 44px; min-height: 44px; padding: 8px 11px; }
+            .stock-history-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+            .stock-history-table-wrap { max-height: none; overflow: visible; }
+            .stock-history-table, .stock-history-table tbody { display: grid; min-width: 0; gap: 8px; }
+            .stock-history-table thead { display: none; }
+            .stock-history-table tr { display: grid; overflow: hidden; border: 1px solid var(--border); border-radius: 9px; background: #fff; }
+            .stock-history-table td { display: grid; grid-template-columns: minmax(86px, .4fr) minmax(0, 1fr); gap: 8px; padding: 9px 10px; overflow-wrap: anywhere; }
+            .stock-history-table td::before { color: var(--text-muted); content: attr(data-label); font-size: 10px; font-weight: 700; }
+            .table-container:not(.abandoned-cart-table) { overflow: visible; padding: 0; border: 0; background: transparent; box-shadow: none; }
+            .table-container:not(.abandoned-cart-table) table,
+            .table-container:not(.abandoned-cart-table) tbody { display: grid; min-width: 0; gap: 10px; }
+            .table-container:not(.abandoned-cart-table) thead { display: none; }
+            .table-container:not(.abandoned-cart-table) tbody tr { display: grid; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: #fff; box-shadow: 0 3px 12px rgba(15,23,42,.04); }
+            .table-container:not(.abandoned-cart-table) tbody tr[hidden] { display: none; }
+            .table-container:not(.abandoned-cart-table) tbody td { display: grid; grid-template-columns: minmax(86px, .4fr) minmax(0, 1fr); align-items: start; gap: 8px; min-width: 0; padding: 10px 12px; border-bottom: 1px solid #eef2f6; overflow-wrap: anywhere; }
+            .table-container:not(.abandoned-cart-table) tbody td::before { color: var(--text-muted); content: attr(data-label); font-size: 10px; font-weight: 700; }
+            .table-container:not(.abandoned-cart-table) tbody td[colspan] { display: block; }
+            .table-container:not(.abandoned-cart-table) tbody td[colspan]::before { content: none; }
+            .table-container:not(.abandoned-cart-table) tbody td:last-child { border-bottom: 0; }
+            .table-container:not(.abandoned-cart-table) tbody td button { width: 100%; min-height: 44px; justify-content: center; margin: 3px 0 !important; }
+            .table-container:not(.abandoned-cart-table) tbody td a { overflow-wrap: anywhere; }
         }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
@@ -622,6 +685,8 @@
     </div>
 
     <div class="top-nav no-print esconder-na-impressao">
+        <button id="adminNavToggle" class="admin-nav-toggle" type="button" aria-expanded="false" aria-controls="adminNavItems" onclick="toggleAdminNav()">☰ Menu administrativo</button>
+        <div id="adminNavItems" class="admin-nav-items">
         {% if tipo_acesso_admin != 'vendedora' %}<button class="nav-tab {{ 'active' if pagina_inicial == 'dashboard' else '' }}" onclick="switchPage('dashboard', this)">📊 Dashboard</button>{% endif %}
         <button class="nav-tab {{ 'active' if pagina_inicial == 'pedidos' else '' }}" onclick="switchPage('pedidos', this)">🛒 Pedidos (Expedição)</button>
         <button class="nav-tab {{ 'active' if pagina_inicial == 'carrinhos-abandonados' else '' }}" onclick="switchPage('carrinhos-abandonados', this)">🛍️ Carrinhos abandonados</button>
@@ -632,6 +697,7 @@
         <button class="nav-tab" onclick="switchPage('usuarios', this); carregarUsuarios();">👥 Usuários</button>
         <button class="nav-tab" onclick="switchPage('admins', this); carregarAdministradores();">🔐 Administradores</button>
         {% endif %}
+        </div>
     </div>
 
     {% if tipo_acesso_admin != 'vendedora' %}
@@ -771,9 +837,9 @@
     {% if tipo_acesso_admin != 'vendedora' %}
     <!-- PÁGINA 3: ESTOQUE -->
     <div id="page-estoque" class="page-section">
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap;">
+        <div class="stock-page-header">
             <h2 style="margin: 0; font-size: 18px; font-weight: 700;">Catálogo e Grade Física</h2>
-            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            <div class="stock-page-actions">
                 <div style="display: flex; align-items: center; gap: 8px;">
                     <input id="arquivo-importacao-lote" type="file" accept=".txt,.csv,text/plain" aria-label="Arquivo de inventário" style="display: none;" />
                     <button class="btn-primary btn-outline" onclick="document.getElementById('arquivo-importacao-lote').click()">📥 Importação em lote</button>
@@ -782,7 +848,39 @@
             </div>
         </div>
         <div class="stock-search"><label for="estoque-busca">Buscar produto por código ou nome</label><input id="estoque-busca" type="search" placeholder="Buscar por código ou produto" autocomplete="off" oninput="filtrarEstoque()" aria-controls="estoque-lista"></div>
-        <div id="estoque-lista" class="stock-product-list" aria-label="Produtos e estoque"></div>
+        <section class="stock-zero-panel" aria-labelledby="stock-zero-title">
+            <div>
+                <h3 id="stock-zero-title">Ações para produtos sem estoque</h3>
+                <p>Considere todas as cores e tamanhos cadastrados.</p>
+            </div>
+            <div class="stock-zero-actions">
+                <button id="stock-inactivate-zero" class="btn-primary btn-outline" type="button" onclick="alterarAtivoProdutosZerados(false)" disabled>Inativar zerados <span id="stock-zero-active-count">0</span></button>
+                <button id="stock-activate-zero" class="btn-primary" type="button" onclick="alterarAtivoProdutosZerados(true)" disabled>Ativar zerados <span id="stock-zero-inactive-count">0</span></button>
+            </div>
+            <p id="stock-zero-feedback" class="stock-operation-feedback" role="status" aria-live="polite"></p>
+        </section>
+        <div id="estoque-lista" class="stock-groups" aria-label="Produtos e estoque">
+            <section class="stock-group" aria-labelledby="stock-promotions-title">
+                <div class="stock-group-heading">
+                    <div><h3 id="stock-promotions-title">Em Promoção <span id="stock-promotion-count">0</span></h3><p>Produtos destacados na vitrine.</p></div>
+                </div>
+                <div class="stock-promotion-search">
+                    <label for="stock-promotion-reference">Adicionar à promoção pela referência</label>
+                    <input id="stock-promotion-reference" type="search" placeholder="Digite a referência do produto" autocomplete="off" aria-controls="stock-promotion-results" aria-describedby="stock-promotion-feedback" oninput="buscarReferenciaPromocao()" disabled>
+                    <div id="stock-promotion-results" class="stock-promotion-results" role="group" aria-label="Produtos encontrados pela referência"></div>
+                    <p id="stock-promotion-feedback" class="stock-operation-feedback" role="status" aria-live="polite">Carregando produtos...</p>
+                </div>
+                <div id="estoque-promocoes-lista" class="stock-product-list"></div>
+                <p id="stock-promotion-empty" class="stock-group-empty" hidden>Nenhum produto em promoção.</p>
+            </section>
+            <section class="stock-group" aria-labelledby="stock-regular-title">
+                <div class="stock-group-heading">
+                    <div><h3 id="stock-regular-title">Demais Produtos <span id="stock-regular-count">0</span></h3><p>Produtos sem destaque promocional.</p></div>
+                </div>
+                <div id="estoque-regulares-lista" class="stock-product-list"></div>
+                <p id="stock-regular-empty" class="stock-group-empty" hidden>Nenhum outro produto cadastrado.</p>
+            </section>
+        </div>
         <p id="estoque-sem-resultados" class="stock-empty" hidden>Nenhum produto cadastrado.</p>
     </div>
 
@@ -1215,11 +1313,26 @@
             document.getElementById('page-' + pageId).classList.add('active');
             botao.classList.add('active');
             paginaAdminAtiva = pageId;
+            fecharAdminNav();
             salvarEstadoEsteira();
             if (pageId === 'estoque' && !estoqueCarregado) carregarEstoque();
             else if (pageId === 'relatorios') carregarGraficosRelatorios();
             else if (pageId === 'carrinhos-abandonados') carregarCarrinhosAbandonados();
             else if (pageId === 'dashboard' || pageId === 'pedidos') carregarPainelUnificado();
+        }
+
+        function toggleAdminNav() {
+            const nav = document.querySelector('.top-nav');
+            const botao = document.getElementById('adminNavToggle');
+            const aberto = nav.classList.toggle('is-open');
+            botao.setAttribute('aria-expanded', String(aberto));
+        }
+
+        function fecharAdminNav() {
+            const nav = document.querySelector('.top-nav');
+            const botao = document.getElementById('adminNavToggle');
+            nav.classList.remove('is-open');
+            botao.setAttribute('aria-expanded', 'false');
         }
 
         async function carregarCarrinhosAbandonados() {
@@ -2740,30 +2853,171 @@
             return PALETA_CORES_VARIANTES[nome] || ( /^#[0-9a-f]{6}$/i.test(nome) ? nome : '#8b8b8b');
         }
 
-        function carregarEstoque() {
-            fetch('/api/admin/produtos').then(r=>r.json()).then(data => {
-                bancoDeProdutos = {};
-                document.getElementById('estoque-lista').innerHTML = data.map(p => {
-                    bancoDeProdutos[p.id] = p;
-                    const variantes = p.variantes || [];
-                    const termoBusca = escaparHtml(`${p.codigo || ''} ${p.nome || ''}`.trim());
-                    const variantesHtml = variantes.map(variante => {
-                        const cor = variante.cor_nome || variante.cor || 'Cor não definida';
-                        const tamanhosHtml = (variante.tamanhos || []).map(tamanho =>
-                            `<span class="stock-size-value"><span>${escaparHtml(tamanho.nome)}</span><strong>${Number(tamanho.estoque) || 0}</strong><button type="button" class="stock-history-button" data-produto-id="${Number(p.id)}" data-cor="${escaparHtml(variante.cor || cor)}" data-tamanho="${escaparHtml(tamanho.nome)}" title="Ver histórico de ${escaparHtml(cor)}, tamanho ${escaparHtml(tamanho.nome)}" aria-label="Ver histórico de estoque: ${escaparHtml(cor)}, tamanho ${escaparHtml(tamanho.nome)}">🕘</button></span>`
-                        ).join('');
-                        return `<div class="stock-variant"><span class="stock-color-name"><span class="stock-color-swatch" style="--swatch-color:${escaparHtml(variante.cor_hex || corHexEditor(variante.cor))}"></span>${escaparHtml(cor)}</span><span class="stock-size-list">${tamanhosHtml}</span></div>`;
-                    }).join('');
-                    const totalEstoque = variantes.reduce((total, variante) => total + (variante.tamanhos || []).reduce((soma, tamanho) => soma + (Number(tamanho.estoque) || 0), 0), 0);
-                    const resumo = `${variantes.length} ${variantes.length === 1 ? 'cor' : 'cores'} · ${totalEstoque} ${totalEstoque === 1 ? 'peça' : 'peças'}`;
-                    const imagensPreview = [p.imagem_url, ...(p.imagens || []).map(imagem => imagem.url)].filter((url, indice, lista) => url && lista.indexOf(url) === indice).slice(0, 3);
-                    const imagensHtml = imagensPreview.map((url, indice) => `<img class="stock-product-preview" src="/static/${escaparHtml(url)}" alt="Foto ${indice + 1} de ${escaparHtml(p.nome)}" loading="lazy" onerror="this.hidden=true">`).join('');
-                    return `<details class="stock-product" data-search="${termoBusca}"><summary class="stock-product-summary"><span class="stock-product-identity"><span class="stock-product-images">${imagensHtml}</span><span class="stock-product-code">${escaparHtml(p.codigo || '-')}</span></span><span class="stock-product-heading"><span class="stock-product-name">${escaparHtml(p.nome)}${p.ativo ? '' : ' · Inativo'}</span><span class="stock-product-meta">${resumo}</span></span><span class="stock-product-meta stock-product-desktop-meta">Ver estoque</span><svg class="stock-product-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="stock-product-content"><div class="stock-product-detail-top"><span class="stock-detail-title">Estoque por cor e tamanho</span><div class="stock-product-actions"><button type="button" onclick="alternarAtivoProduto(${p.id}, ${!p.ativo}, this)" class="btn-primary" style="background: ${p.ativo ? '#64748b' : 'var(--success)'};" aria-label="${p.ativo ? 'Inativar' : 'Ativar'} produto ${escaparHtml(p.codigo || '')}">${p.ativo ? 'Inativar' : 'Ativar'}</button><button type="button" onclick="abrirModalEditarProduto(${p.id})" class="btn-primary" style="background: var(--warning);" title="Editar produto" aria-label="Editar produto ${escaparHtml(p.codigo || '')}">✏️</button><button type="button" onclick="excluirProduto(${p.id})" class="btn-primary" style="background: var(--danger);" title="Excluir produto" aria-label="Excluir produto ${escaparHtml(p.codigo || '')}">🗑️</button></div></div><div class="stock-variant-list"><div class="stock-variant-heading"><span>Cor</span><span>Tamanho / unidades</span></div>${variantesHtml || '<span class="stock-size-value">Sem grade cadastrada</span>'}</div></div></details>`
-                }).join('');
-                filtrarEstoque();
-                estoqueCarregado = true;
-            });
+        function estoqueTotalProdutoAdmin(produto) {
+            return (produto.variantes || []).reduce((total, variante) => (
+                total + (variante.tamanhos || []).reduce((soma, tamanho) => soma + (Number(tamanho.estoque) || 0), 0)
+            ), 0);
         }
+
+        function renderizarProdutoEstoque(produto) {
+            const variantes = produto.variantes || [];
+            const termoBusca = escaparHtml(`${produto.codigo || ''} ${produto.nome || ''}`.trim());
+            const variantesHtml = variantes.map(variante => {
+                const cor = variante.cor_nome || variante.cor || 'Cor não definida';
+                const tamanhosHtml = (variante.tamanhos || []).map(tamanho =>
+                    `<span class="stock-size-value"><span>${escaparHtml(tamanho.nome)}</span><strong>${Number(tamanho.estoque) || 0}</strong><button type="button" class="stock-history-button" data-produto-id="${Number(produto.id)}" data-cor="${escaparHtml(variante.cor || cor)}" data-tamanho="${escaparHtml(tamanho.nome)}" title="Ver histórico de ${escaparHtml(cor)}, tamanho ${escaparHtml(tamanho.nome)}" aria-label="Ver histórico de estoque: ${escaparHtml(cor)}, tamanho ${escaparHtml(tamanho.nome)}">🕘</button></span>`
+                ).join('');
+                return `<div class="stock-variant"><span class="stock-color-name"><span class="stock-color-swatch" style="--swatch-color:${escaparHtml(variante.cor_hex || corHexEditor(variante.cor))}"></span>${escaparHtml(cor)}</span><span class="stock-size-list">${tamanhosHtml}</span></div>`;
+            }).join('');
+            const totalEstoque = estoqueTotalProdutoAdmin(produto);
+            const resumo = `${variantes.length} ${variantes.length === 1 ? 'cor' : 'cores'} · ${totalEstoque} ${totalEstoque === 1 ? 'peça' : 'peças'}`;
+            const imagensPreview = [produto.imagem_url, ...(produto.imagens || []).map(imagem => imagem.url)].filter((url, indice, lista) => url && lista.indexOf(url) === indice).slice(0, 3);
+            const imagensHtml = imagensPreview.map((url, indice) => `<img class="stock-product-preview" src="/static/${escaparHtml(url)}" alt="Foto ${indice + 1} de ${escaparHtml(produto.nome)}" loading="lazy" onerror="this.hidden=true">`).join('');
+            const acaoPromocao = produto.promocao ? 'Remover promoção' : 'Promover';
+            const corAcaoPromocao = produto.promocao ? '#64748b' : 'var(--purple)';
+            return `<details class="stock-product" data-search="${termoBusca}"><summary class="stock-product-summary"><span class="stock-product-identity"><span class="stock-product-images">${imagensHtml}</span><span class="stock-product-code">${escaparHtml(produto.codigo || '-')}</span></span><span class="stock-product-heading"><span class="stock-product-name">${escaparHtml(produto.nome)}${produto.ativo ? '' : ' · Inativo'}</span><span class="stock-product-meta">${resumo}</span></span><span class="stock-product-meta stock-product-desktop-meta">Ver estoque</span><svg class="stock-product-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="m5 7.5 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="stock-product-content"><div class="stock-product-detail-top"><span class="stock-detail-title">Estoque por cor e tamanho</span><div class="stock-product-actions"><button type="button" onclick="alternarAtivoProduto(${produto.id}, ${!produto.ativo}, this)" class="btn-primary" style="background: ${produto.ativo ? '#64748b' : 'var(--success)'};" aria-label="${produto.ativo ? 'Inativar' : 'Ativar'} produto ${escaparHtml(produto.codigo || '')}">${produto.ativo ? 'Inativar' : 'Ativar'}</button><button type="button" onclick="alterarPromocaoEstoque(${produto.id}, ${!produto.promocao}, this)" class="btn-primary" style="background: ${corAcaoPromocao};">${acaoPromocao}</button><button type="button" onclick="abrirModalEditarProduto(${produto.id})" class="btn-primary" style="background: var(--warning);" title="Editar produto" aria-label="Editar produto ${escaparHtml(produto.codigo || '')}">✏️</button><button type="button" onclick="excluirProduto(${produto.id})" class="btn-primary" style="background: var(--danger);" title="Excluir produto" aria-label="Excluir produto ${escaparHtml(produto.codigo || '')}">🗑️</button></div></div><div class="stock-variant-list"><div class="stock-variant-heading"><span>Cor</span><span>Tamanho / unidades</span></div>${variantesHtml || '<span class="stock-size-value">Sem grade cadastrada</span>'}</div></div></details>`;
+        }
+
+        async function carregarEstoque() {
+            const mensagemPromocao = document.getElementById('stock-promotion-feedback');
+            try {
+                const resposta = await fetch('/api/admin/produtos');
+                const produtos = await resposta.json();
+                if (!resposta.ok || !Array.isArray(produtos)) throw new Error('Não foi possível carregar os produtos do estoque.');
+
+                bancoDeProdutos = {};
+                produtos.forEach(produto => { bancoDeProdutos[produto.id] = produto; });
+                const promocionais = produtos.filter(produto => produto.promocao);
+                const regulares = produtos.filter(produto => !produto.promocao);
+                document.getElementById('estoque-promocoes-lista').innerHTML = promocionais.map(renderizarProdutoEstoque).join('');
+                document.getElementById('estoque-regulares-lista').innerHTML = regulares.map(renderizarProdutoEstoque).join('');
+                document.getElementById('stock-promotion-count').textContent = promocionais.length;
+                document.getElementById('stock-regular-count').textContent = regulares.length;
+                document.getElementById('stock-promotion-reference').disabled = false;
+                mensagemPromocao.textContent = '';
+                estoqueCarregado = true;
+                atualizarContagemProdutosZerados();
+                filtrarEstoque();
+                return true;
+            } catch (erro) {
+                estoqueCarregado = false;
+                document.getElementById('stock-promotion-reference').disabled = true;
+                mensagemPromocao.textContent = erro.message || 'Falha ao carregar os produtos.';
+                document.getElementById('stock-zero-feedback').textContent = erro.message || 'Falha ao carregar os produtos.';
+                atualizarContagemProdutosZerados();
+                return false;
+            }
+        }
+
+        function atualizarContagemProdutosZerados() {
+            const zerados = Object.values(bancoDeProdutos).filter(produto => estoqueTotalProdutoAdmin(produto) === 0);
+            const ativos = zerados.filter(produto => produto.ativo).length;
+            const inativos = zerados.length - ativos;
+            document.getElementById('stock-zero-active-count').textContent = ativos;
+            document.getElementById('stock-zero-inactive-count').textContent = inativos;
+            document.getElementById('stock-inactivate-zero').disabled = !estoqueCarregado || ativos === 0;
+            document.getElementById('stock-activate-zero').disabled = !estoqueCarregado || inativos === 0;
+        }
+
+        async function alterarAtivoProdutosZerados(ativo) {
+            const quantidade = Number(document.getElementById(ativo ? 'stock-zero-inactive-count' : 'stock-zero-active-count').textContent);
+            const status = document.getElementById('stock-zero-feedback');
+            if (!quantidade) {
+                status.textContent = 'Não há produtos zerados que precisem dessa alteração.';
+                return;
+            }
+            const acao = ativo ? 'ativar' : 'inativar';
+            const confirmacao = window.confirm(`Deseja ${acao} ${quantidade} produto(s) com estoque total zerado?`);
+            if (!confirmacao) return;
+
+            const botoes = [
+                document.getElementById('stock-inactivate-zero'),
+                document.getElementById('stock-activate-zero'),
+            ];
+            botoes.forEach(botao => { botao.disabled = true; botao.setAttribute('aria-busy', 'true'); });
+            status.textContent = `Atualizando ${quantidade} produto(s)...`;
+            try {
+                const resposta = await fetch('/api/admin/produtos/zerados/ativo', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ativo }),
+                });
+                const dados = await resposta.json();
+                if (!resposta.ok || !dados.sucesso) throw new Error(dados.mensagem || 'Não foi possível atualizar os produtos.');
+                const recarregado = await carregarEstoque();
+                status.textContent = recarregado
+                    ? dados.mensagem
+                    : `${dados.mensagem} Recarregue o estoque para atualizar a lista.`;
+            } catch (erro) {
+                status.textContent = erro.message || 'Erro de comunicação ao atualizar o estoque.';
+            } finally {
+                botoes.forEach(botao => botao.removeAttribute('aria-busy'));
+                atualizarContagemProdutosZerados();
+            }
+        }
+
+        function buscarReferenciaPromocao() {
+            const campo = document.getElementById('stock-promotion-reference');
+            const resultados = document.getElementById('stock-promotion-results');
+            const feedback = document.getElementById('stock-promotion-feedback');
+            const referencia = campo.value.trim().toLocaleLowerCase('pt-BR');
+            resultados.replaceChildren();
+            if (!referencia) {
+                feedback.textContent = '';
+                return;
+            }
+
+            const produtos = Object.values(bancoDeProdutos)
+                .filter(produto => String(produto.codigo || '').toLocaleLowerCase('pt-BR').includes(referencia))
+                .slice(0, 8);
+            if (!produtos.length) {
+                feedback.textContent = 'Nenhum produto encontrado com essa referência.';
+                return;
+            }
+
+            feedback.textContent = '';
+            resultados.innerHTML = produtos.map(produto => (
+                `<button type="button" class="stock-promo-result" data-produto-id="${Number(produto.id)}" ${produto.promocao ? 'disabled' : ''}><span><strong>REF ${escaparHtml(produto.codigo || '-')}</strong><br><small>${escaparHtml(produto.nome)}</small></span><span>${produto.promocao ? 'Já está em promoção' : '+ Adicionar'}</span></button>`
+            )).join('');
+        }
+
+        async function alterarPromocaoEstoque(id, promocao, botao) {
+            const feedback = document.getElementById('stock-promotion-feedback');
+            if (botao) botao.disabled = true;
+            feedback.textContent = 'Atualizando promoção...';
+            try {
+                const resposta = await fetch(`/api/admin/produtos/${id}/promocao`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ promocao }),
+                });
+                const dados = await resposta.json();
+                if (!resposta.ok || !dados.sucesso) throw new Error(dados.mensagem || 'Não foi possível atualizar a promoção.');
+                const referencia = bancoDeProdutos[id]?.codigo || id;
+                const recarregado = await carregarEstoque();
+                if (!recarregado) throw new Error('Promoção salva, mas não foi possível atualizar a lista. Recarregue o estoque.');
+                feedback.textContent = `Referência ${referencia} ${promocao ? 'adicionada à' : 'removida da'} promoção.`;
+                return true;
+            } catch (erro) {
+                feedback.textContent = erro.message || 'Erro de comunicação ao atualizar a promoção.';
+                return false;
+            } finally {
+                if (botao?.isConnected) botao.disabled = false;
+            }
+        }
+
+        async function adicionarProdutoPromocao(id, botao) {
+            const sucesso = await alterarPromocaoEstoque(id, true, botao);
+            if (sucesso) {
+                document.getElementById('stock-promotion-reference').value = '';
+                document.getElementById('stock-promotion-results').replaceChildren();
+            }
+        }
+
+        document.getElementById('stock-promotion-results').addEventListener('click', evento => {
+            const botao = evento.target.closest('[data-produto-id]');
+            if (botao && !botao.disabled) adicionarProdutoPromocao(Number(botao.dataset.produtoId), botao);
+        });
 
         async function abrirHistoricoEstoque(botao) {
             const produtoId = Number(botao.dataset.produtoId);
@@ -2813,12 +3067,25 @@
         function filtrarEstoque() {
             const termo = document.getElementById('estoque-busca').value.trim().toLocaleLowerCase('pt-BR');
             const produtos = Array.from(document.querySelectorAll('#estoque-lista .stock-product'));
-            let encontrados = 0;
             produtos.forEach(produto => {
                 const corresponde = produto.dataset.search.toLocaleLowerCase('pt-BR').includes(termo);
                 produto.hidden = !corresponde;
-                if (corresponde) encontrados++;
             });
+            const promocionaisVisiveis = document.querySelectorAll('#estoque-promocoes-lista .stock-product:not([hidden])').length;
+            const regularesVisiveis = document.querySelectorAll('#estoque-regulares-lista .stock-product:not([hidden])').length;
+            const promocionaisTotal = document.querySelectorAll('#estoque-promocoes-lista .stock-product').length;
+            const regularesTotal = document.querySelectorAll('#estoque-regulares-lista .stock-product').length;
+            const encontrados = promocionaisVisiveis + regularesVisiveis;
+            document.getElementById('stock-promotion-count').textContent = promocionaisVisiveis;
+            document.getElementById('stock-regular-count').textContent = regularesVisiveis;
+            document.getElementById('stock-promotion-empty').hidden = promocionaisVisiveis > 0;
+            document.getElementById('stock-regular-empty').hidden = regularesVisiveis > 0;
+            document.getElementById('stock-promotion-empty').textContent = termo && promocionaisTotal
+                ? 'Nenhum produto nesta lista corresponde à busca.'
+                : 'Nenhum produto em promoção.';
+            document.getElementById('stock-regular-empty').textContent = termo && regularesTotal
+                ? 'Nenhum produto nesta lista corresponde à busca.'
+                : 'Nenhum outro produto cadastrado.';
             const mensagem = document.getElementById('estoque-sem-resultados');
             mensagem.hidden = encontrados > 0;
             mensagem.textContent = termo ? 'Nenhum produto encontrado.' : 'Nenhum produto cadastrado.';
@@ -2915,20 +3182,27 @@
             }
         }
 
-        function salvarPromocaoProduto(id, checkbox) {
+        async function salvarPromocaoProduto(id, checkbox) {
             const selecionado = checkbox.checked;
             checkbox.disabled = true;
-            fetch(`/api/admin/produtos/${id}/promocao`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ promocao: selecionado })
-            }).then(resposta => resposta.json()).then(dados => {
-                if (!dados.sucesso) throw new Error(dados.mensagem || 'Não foi possível atualizar o destaque.');
-                if (bancoDeProdutos[id]) bancoDeProdutos[id].promocao = dados.promocao;
-            }).catch(erro => {
+            try {
+                const resposta = await fetch(`/api/admin/produtos/${id}/promocao`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ promocao: selecionado })
+                });
+                const dados = await resposta.json();
+                if (!resposta.ok || !dados.sucesso) throw new Error(dados.mensagem || 'Não foi possível atualizar o destaque.');
+                const recarregado = await carregarEstoque();
+                if (!recarregado) {
+                    alert('Destaque salvo, mas não foi possível atualizar a lista. Recarregue o estoque.');
+                }
+            } catch (erro) {
                 checkbox.checked = !selecionado;
                 alert(erro.message || 'Erro de comunicação ao atualizar o destaque.');
-            }).finally(() => { checkbox.disabled = false; });
+            } finally {
+                if (checkbox.isConnected) checkbox.disabled = false;
+            }
         }
 
         function importarEstoqueEmLote() {
@@ -2967,7 +3241,35 @@
                     }
                 });
             }
+            document.querySelectorAll('table').forEach(rotularTabelaAdmin);
+            const observadorTabelas = new MutationObserver(mudancas => {
+                const tabelas = new Set();
+                mudancas.forEach(mudanca => {
+                    const tabelaAlvo = mudanca.target.closest && mudanca.target.closest('table');
+                    if (tabelaAlvo) tabelas.add(tabelaAlvo);
+                    mudanca.addedNodes.forEach(no => {
+                        if (no.nodeType !== Node.ELEMENT_NODE) return;
+                        if (no.matches('table')) tabelas.add(no);
+                        no.querySelectorAll('table').forEach(tabela => tabelas.add(tabela));
+                    });
+                });
+                tabelas.forEach(rotularTabelaAdmin);
+            });
+            observadorTabelas.observe(document.body, { childList: true, subtree: true });
+            if (paginaAdminAtiva === 'estoque') carregarEstoque();
         });
+
+        function rotularTabelaAdmin(tabela) {
+            const titulos = Array.from(tabela.querySelectorAll('thead th'), th => th.textContent.trim());
+            if (!titulos.length) return;
+            tabela.querySelectorAll('tbody tr').forEach(linha => {
+                Array.from(linha.cells).forEach((celula, indice) => {
+                    if (!celula.dataset.label && !celula.hasAttribute('colspan') && titulos[indice]) {
+                        celula.dataset.label = titulos[indice];
+                    }
+                });
+            });
+        }
 
         let variantesEditor = { cad: [], edit: [] };
         let varianteAtualEditor = null;
