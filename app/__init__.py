@@ -250,6 +250,10 @@ def create_app():
                     "UPDATE pedido SET data_pagamento = data_atualizacao "
                     "WHERE status IN ('PAGO', 'SEPARACAO', 'ENVIADO', 'CONCLUIDO')"
                 ))
+            if 'payment_id' not in colunas_pedido:
+                conexao.execute(text('ALTER TABLE pedido ADD COLUMN payment_id VARCHAR(100)'))
+            if 'valor_total_pix' not in colunas_pedido:
+                conexao.execute(text('ALTER TABLE pedido ADD COLUMN valor_total_pix FLOAT'))
             if 'lembrete_enviado' not in colunas_pedido:
                 conexao.execute(text('ALTER TABLE pedido ADD COLUMN lembrete_enviado BOOLEAN NOT NULL DEFAULT FALSE'))
             if 'ultima_atividade_cliente_em' not in colunas_pedido:
@@ -260,6 +264,9 @@ def create_app():
                     'UPDATE pedido SET ultima_atividade_cliente_em = '
                     'COALESCE(data_atualizacao, criado_em)'
                 ))
+            conexao.execute(text(
+                'CREATE INDEX IF NOT EXISTS ix_pedido_payment_id ON pedido (payment_id)'
+            ))
 
         colunas_carrinho_visitante = {
             coluna['name']

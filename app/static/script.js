@@ -1387,10 +1387,10 @@ function acompanharPagamentoPix(pedidoId) {
             console.error('Não foi possível atualizar o status do pagamento PIX:', error);
         }
         if (acompanhamentoPixAtivo) {
-            temporizadorStatusPix = window.setTimeout(consultarStatus, 3000);
+            temporizadorStatusPix = window.setTimeout(consultarStatus, 5000);
         }
     };
-    temporizadorStatusPix = window.setTimeout(consultarStatus, 3000);
+    temporizadorStatusPix = window.setTimeout(consultarStatus, 5000);
 }
 
 window.addEventListener('pagehide', pararAcompanhamentoPagamentoPix);

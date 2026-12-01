@@ -234,7 +234,7 @@
                     console.error('Não foi possível atualizar o status do pedido:', erro);
                 }
             };
-            const intervalo = window.setInterval(verificarPagamento, 3000);
+            const intervalo = window.setInterval(verificarPagamento, 5000);
             window.addEventListener('pagehide', () => window.clearInterval(intervalo), { once: true });
             verificarPagamento();
         })();

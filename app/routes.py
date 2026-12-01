@@ -21,6 +21,7 @@ from decimal import Decimal, InvalidOperation
 from functools import wraps
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+from urllib.parse import urlparse
 
 main_bp = Blueprint('main', __name__)
 VALOR_MINIMO_ATACADO = 330.00
@@ -57,6 +58,7 @@ ROTAS_VENDEDORA = {
     'main.api_admin_marcar_separacao_em_lote',
     'main.api_admin_concluir_pedidos_em_lote',
     'main.api_admin_confirmar_pagamento_pedido',
+    'main.api_admin_verificar_pagamento_pedido',
     'main.api_admin_editar_pedido',
     'main.api_admin_cancelar_pedido',
     'main.api_admin_excluir_pedido',
@@ -138,7 +140,7 @@ def ultima_atividade_pedido(pedido):
 
 
 def pedido_prazo_pagamento_expirado(pedido, agora=None):
-    if pedido.forma_pagamento == 'CARTAO_WHATSAPP':
+    if pedido.forma_pagamento == 'CARTAO_WHATSAPP' or pedido.payment_id:
         return False
     return (agora or datetime.now(FUSO_UTC)) >= prazo_pagamento_pedido(pedido)
 
@@ -468,6 +470,7 @@ def limpar_carrinhos_abandonados():
             Pedido.criado_em,
         ) <= limite,
         Pedido.forma_pagamento != 'CARTAO_WHATSAPP',
+        Pedido.payment_id.is_(None),
     ).all()
 
     try:
@@ -1675,9 +1678,12 @@ def api_admin_pedidos():
         resultado.append({
             "id": p.id, "numero_separacao": numeros_pedidos_pagos.get(p.id), "referencia_visitante": referencias_visitantes.get(p.id), "cliente": p.nome_cliente or (p.usuario.nome if p.usuario else 'Cliente não identificado'), "whatsapp": p.usuario.whatsapp if p.usuario else None, "whatsapp_url": link_whatsapp_cliente(p.usuario.whatsapp if p.usuario else None), "nome_cliente": p.nome_cliente or (p.usuario.nome if p.usuario else 'Cliente não identificado'), "observacao": p.observacao or '', "endereco": p.endereco, "frete_tipo": p.frete_tipo,
             "status": p.status, "forma_pagamento": p.forma_pagamento, "total": p.valor_total or 0,
+            "payment_id": p.payment_id,
             "minutos_inativo": max(0, int((agora_atividade - ultima_atividade).total_seconds() // 60)),
-            "total_pedido": (p.valor_total or 0) + (
-                (p.frete_estimado or 0) if p.frete_tipo == 'Excursão' else 0
+            "total_pedido": p.valor_total_pix if p.valor_total_pix is not None else (
+                (p.valor_total or 0) + (
+                    (p.frete_estimado or 0) if p.frete_tipo == 'Excursão' else 0
+                )
             ),
             "frete_estimado": p.frete_estimado or 0, "itens": itens_enriquecidos, "aberto_em": utc_para_recife(p.criado_em).strftime('%d/%m/%Y %H:%M'), "atualizado": utc_para_recife(p.data_atualizacao).strftime('%d/%m %H:%M'), "no_periodo": data_dentro_periodo(data_referencia_pedido(p), inicio, fim_exclusivo)
         })
@@ -1768,6 +1774,7 @@ def api_admin_carrinhos_abandonados():
         or_(
             and_(
                 Pedido.status.in_(['ABERTO', 'PAGAMENTO', 'PENDENTE', 'CARRINHO ABERTO']),
+                Pedido.payment_id.is_(None),
                 db.func.coalesce(
                     Pedido.ultima_atividade_cliente_em,
                     Pedido.data_atualizacao,
@@ -4709,6 +4716,29 @@ def checkout_pagamento():
     if not access_token:
         return jsonify({"sucesso": False, "mensagem": "Mercado Pago não configurado. Defina MERCADO_PAGO_ACCESS_TOKEN para habilitar pagamentos."}), 503
 
+    public_store_url = str(current_app.config.get('PUBLIC_STORE_URL') or '').strip().rstrip('/')
+    if not public_store_url:
+        if current_app.config.get('IS_RENDER'):
+            current_app.logger.error(
+                'Não foi possível gerar Pix para o pedido %s: PUBLIC_STORE_URL não está configurada.',
+                pedido.id,
+            )
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "A URL pública para notificações de pagamento não está configurada.",
+            }), 503
+        public_store_url = request.url_root.rstrip('/')
+    parsed_store_url = urlparse(public_store_url)
+    if parsed_store_url.scheme not in {'http', 'https'} or not parsed_store_url.netloc:
+        current_app.logger.error(
+            'Não foi possível gerar Pix para o pedido %s: PUBLIC_STORE_URL inválida.',
+            pedido.id,
+        )
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "A URL pública para notificações de pagamento está inválida.",
+        }), 503
+
     total_pagamento = subtotal + (frete if frete_tipo == 'Excursão' else 0)
     pedido.status = 'PAGAMENTO'
     pedido.forma_pagamento = 'MERCADO_PAGO'
@@ -4724,7 +4754,7 @@ def checkout_pagamento():
         'description': f'Pedido Leyly #{pedido.id}',
         'payment_method_id': 'pix',
         'external_reference': str(pedido.id),
-        'notification_url': f"{request.url_root.rstrip('/')}/api/mercadopago/webhook",
+        'notification_url': f"{public_store_url}/api/mercadopago/webhook",
         'date_of_expiration': prazo_pagamento_pedido(pedido).astimezone(FUSO_RECIFE).isoformat(timespec='milliseconds'),
         'payer': {
             'email': email_pagador,
@@ -4742,6 +4772,34 @@ def checkout_pagamento():
     if resposta_mp.get('status') not in (200, 201):
         mensagem_mp = dados_mp.get('message') or dados_mp.get('error')
         return jsonify({"sucesso": False, "mensagem": mensagem_mp or "O Mercado Pago recusou a criação do pagamento PIX."}), 502
+
+    payment_id = str(dados_mp.get('id') or '').strip()
+    if not payment_id.isdecimal():
+        current_app.logger.error(
+            'Mercado Pago não retornou um payment_id válido para o pedido %s.',
+            pedido.id,
+        )
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "O Mercado Pago não retornou um identificador válido para o pagamento PIX.",
+        }), 502
+
+    pedido.payment_id = payment_id
+    pedido.frete_estimado = frete
+    pedido.valor_total_pix = round(total_pagamento, 2)
+    pedido.data_atualizacao = datetime.utcnow()
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception(
+            'Falha ao persistir o payment_id e o total Pix do pedido %s.',
+            pedido.id,
+        )
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "Não foi possível salvar os dados do pagamento PIX.",
+        }), 500
 
     dados_pix = (dados_mp.get('point_of_interaction') or {}).get('transaction_data') or {}
     codigo_pix = dados_pix.get('qr_code')
@@ -4802,7 +4860,11 @@ def dados_resumo_pedido(pedido):
         raise ValueError('Não foi possível calcular os valores deste pedido.')
 
     subtotal = subtotal_centavos / 100
-    total = subtotal + (frete if pedido.frete_tipo == 'Excursão' else 0)
+    total = (
+        round(float(pedido.valor_total_pix) * 100) / 100
+        if pedido.valor_total_pix is not None
+        else subtotal + (frete if pedido.frete_tipo == 'Excursão' else 0)
+    )
     itens_resumo = [{
         **item,
         'total_linha': float(item.get('preco') or 0) * int(item.get('quantidade') or 0),
@@ -5030,41 +5092,50 @@ def api_resumo_pedido(pedido_id):
     return resposta
 
 
-@main_bp.route('/api/mercadopago/webhook', methods=['POST', 'GET'])
-def webhook_mercadopago():
-    dados = request.get_json(silent=True) or {}
-    dados_pagamento = dados.get('data') if isinstance(dados.get('data'), dict) else {}
-    payment_id = request.args.get('data.id') or request.args.get('id') or dados_pagamento.get('id')
-    payment_id = str(payment_id or '').strip()
-    if not payment_id.isdecimal():
-        return jsonify({"status": "received"}), 200
+def confirmar_pagamento_mercadopago(pagamento, payment_id):
+    if not isinstance(pagamento, dict):
+        current_app.logger.error(
+            'Resposta inválida ao validar o payment_id %s no Mercado Pago.',
+            payment_id,
+        )
+        return False
+    if pagamento.get('status') != 'approved' or pagamento.get('currency_id') != 'BRL':
+        return False
 
-    access_token = os.environ.get('MERCADO_PAGO_ACCESS_TOKEN') or current_app.config.get('MERCADO_PAGO_ACCESS_TOKEN', '')
-    access_token = str(access_token or '').strip()
-    if not access_token:
-        return jsonify({"sucesso": False, "mensagem": "Mercado Pago não configurado."}), 503
+    referencia_externa = str(pagamento.get('external_reference') or '').strip()
+    pedido = Pedido.query.filter_by(payment_id=payment_id).first()
+    if pedido and referencia_externa.isdecimal() and int(referencia_externa) != pedido.id:
+        current_app.logger.error(
+            'Referência externa %s não corresponde ao pedido %s do payment_id %s.',
+            referencia_externa,
+            pedido.id,
+            payment_id,
+        )
+        return False
+    if pedido is None and referencia_externa.isdecimal():
+        pedido = db.session.get(Pedido, int(referencia_externa))
+    if not pedido:
+        current_app.logger.warning(
+            'Pagamento aprovado %s não corresponde a nenhum pedido.',
+            payment_id,
+        )
+        return False
+    if pedido.status in STATUS_PEDIDOS_PAGOS:
+        return True
+    if pedido.status not in {'ABERTO', 'PAGAMENTO', 'PENDENTE'}:
+        current_app.logger.warning(
+            'Pagamento aprovado %s ignorado: pedido %s está em %s.',
+            payment_id,
+            pedido.id,
+            pedido.status,
+        )
+        return False
 
     try:
-        resposta_mp = requests.get(
-            f'https://api.mercadopago.com/v1/payments/{payment_id}',
-            headers={'Authorization': f'Bearer {access_token}'},
-            timeout=10,
-        )
-    except requests.RequestException:
-        return jsonify({"sucesso": False, "mensagem": "Não foi possível consultar o pagamento."}), 502
-    if resposta_mp.status_code != 200:
-        return jsonify({"sucesso": False, "mensagem": "Não foi possível validar o pagamento."}), 502
-
-    pagamento = resposta_mp.json()
-    if pagamento.get('status') == 'approved' and pagamento.get('currency_id') == 'BRL':
-        try:
-            pedido_id = int(pagamento.get('external_reference'))
-            valor_pago_centavos = round(float(pagamento.get('transaction_amount')) * 100)
-        except (TypeError, ValueError):
-            return jsonify({"status": "received"}), 200
-
-        pedido = db.session.get(Pedido, pedido_id)
-        if pedido and pedido.status == 'PAGAMENTO':
+        valor_pago_centavos = round(float(pagamento.get('transaction_amount')) * 100)
+        if pedido.valor_total_pix is not None:
+            valores_esperados = {round(float(pedido.valor_total_pix) * 100)}
+        else:
             itens_pedido = json.loads(pedido.itens or '[]')
             subtotal_centavos = sum(
                 round(float(item['preco']) * 100) * int(item['quantidade'])
@@ -5077,12 +5148,187 @@ def webhook_mercadopago():
                 valores_esperados = {subtotal_centavos, subtotal_centavos + frete_centavos}
             else:
                 valores_esperados = {subtotal_centavos}
-            if valor_pago_centavos in valores_esperados:
-                pedido.status = 'PAGO'
-                pedido.forma_pagamento = 'MERCADO_PAGO'
-                garantir_numero_separacao(pedido)
-                pedido.data_atualizacao = datetime.utcnow()
-                pedido.data_pagamento = pedido.data_atualizacao
-                db.session.commit()
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, json.JSONDecodeError):
+        current_app.logger.exception(
+            'Não foi possível validar o valor do pagamento %s para o pedido %s.',
+            payment_id,
+            pedido.id,
+        )
+        return False
 
+    if valor_pago_centavos not in valores_esperados:
+        current_app.logger.error(
+            'Valor do pagamento %s diverge do pedido %s (recebido=%s, esperado=%s centavos).',
+            payment_id,
+            pedido.id,
+            valor_pago_centavos,
+            sorted(valores_esperados),
+        )
+        return False
+
+    agora = datetime.utcnow()
+    pedido.payment_id = payment_id
+    pedido.status = 'PAGO'
+    pedido.forma_pagamento = 'MERCADO_PAGO'
+    pedido.data_atualizacao = agora
+    pedido.data_pagamento = agora
+    garantir_numero_separacao(pedido)
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception(
+            'Falha ao salvar a confirmação do pagamento %s para o pedido %s.',
+            payment_id,
+            pedido.id,
+        )
+        return False
+
+    current_app.logger.info(
+        'Pagamento Mercado Pago %s confirmado para o pedido %s.',
+        payment_id,
+        pedido.id,
+    )
+    return True
+
+
+def consultar_pagamento_mercadopago(payment_id):
+    access_token = os.environ.get('MERCADO_PAGO_ACCESS_TOKEN') or current_app.config.get(
+        'MERCADO_PAGO_ACCESS_TOKEN', ''
+    )
+    access_token = str(access_token or '').strip()
+    if not access_token:
+        raise RuntimeError('Mercado Pago não configurado.')
+    return requests.get(
+        f'https://api.mercadopago.com/v1/payments/{payment_id}',
+        headers={'Authorization': f'Bearer {access_token}'},
+        timeout=5,
+    )
+
+
+@main_bp.route('/api/admin/pedidos/<int:pedido_id>/verificar-pagamento', methods=['POST'])
+@role_required('admin', 'vendedora')
+def api_admin_verificar_pagamento_pedido(pedido_id):
+    pedido = db.session.get(Pedido, pedido_id)
+    if not pedido:
+        return jsonify({"sucesso": False, "mensagem": "Pedido não encontrado."}), 404
+    if pedido.status in STATUS_PEDIDOS_PAGOS:
+        return jsonify({"sucesso": True, "aprovado": True, "status": pedido.status})
+    if pedido.forma_pagamento != 'MERCADO_PAGO' or not pedido.payment_id:
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "Este pedido não possui um pagamento Pix do Mercado Pago para verificar.",
+        }), 409
+
+    try:
+        resposta_mp = consultar_pagamento_mercadopago(pedido.payment_id)
+    except (requests.RequestException, RuntimeError):
+        current_app.logger.exception(
+            'Falha ao consultar o pagamento %s do pedido %s pelo painel administrativo.',
+            pedido.payment_id,
+            pedido.id,
+        )
+        return jsonify({"sucesso": False, "mensagem": "Não foi possível consultar o Mercado Pago agora."}), 502
+    if resposta_mp.status_code != 200:
+        current_app.logger.error(
+            'Mercado Pago retornou HTTP %s ao verificar o pagamento %s do pedido %s.',
+            resposta_mp.status_code,
+            pedido.payment_id,
+            pedido.id,
+        )
+        return jsonify({"sucesso": False, "mensagem": "Não foi possível validar o pagamento no Mercado Pago."}), 502
+    try:
+        pagamento = resposta_mp.json()
+    except ValueError:
+        current_app.logger.exception(
+            'Resposta inválida do Mercado Pago ao verificar o pagamento %s do pedido %s.',
+            pedido.payment_id,
+            pedido.id,
+        )
+        return jsonify({"sucesso": False, "mensagem": "O Mercado Pago retornou uma resposta inválida."}), 502
+
+    aprovado = confirmar_pagamento_mercadopago(pagamento, pedido.payment_id)
+    pedido_atualizado = db.session.get(Pedido, pedido_id)
+    return jsonify({
+        "sucesso": True,
+        "aprovado": aprovado,
+        "status": pedido_atualizado.status if pedido_atualizado else pedido.status,
+        "mensagem": (
+            "Pagamento confirmado. O pedido foi movido para Pago."
+            if aprovado else "Pagamento ainda não aprovado pelo Mercado Pago."
+        ),
+    })
+
+
+@main_bp.route('/api/mercadopago/webhook', methods=['POST', 'GET'])
+def webhook_mercadopago():
+    dados = request.get_json(silent=True)
+    if not isinstance(dados, dict):
+        dados = {}
+    dados_pagamento = dados.get('data') if isinstance(dados.get('data'), dict) else {}
+    tipo_notificacao = (
+        request.values.get('type')
+        or request.values.get('topic')
+        or dados.get('type')
+        or dados.get('topic')
+    )
+    payment_id = (
+        request.values.get('data.id')
+        or request.values.get('id')
+        or dados_pagamento.get('id')
+        or dados.get('id')
+    )
+    payment_id = str(payment_id or '').strip()
+    current_app.logger.info(
+        'Webhook Mercado Pago recebido: tipo=%s payment_id=%s.',
+        tipo_notificacao or 'não informado',
+        payment_id or 'não informado',
+    )
+    if tipo_notificacao and str(tipo_notificacao).casefold() != 'payment':
+        current_app.logger.info(
+            'Webhook Mercado Pago ignorado por tipo não relacionado a pagamento: %s.',
+            tipo_notificacao,
+        )
+        return jsonify({"status": "received"}), 200
+    if not payment_id.isdecimal():
+        current_app.logger.warning('Webhook Mercado Pago ignorado: payment_id ausente ou inválido.')
+        return jsonify({"status": "received"}), 200
+
+    try:
+        resposta_mp = consultar_pagamento_mercadopago(payment_id)
+    except (requests.RequestException, RuntimeError):
+        current_app.logger.exception(
+            'Erro ao consultar o payment_id %s recebido pelo webhook.',
+            payment_id,
+        )
+        return jsonify({"status": "received"}), 200
+    if resposta_mp.status_code != 200:
+        current_app.logger.error(
+            'Mercado Pago retornou HTTP %s ao consultar o payment_id %s pelo webhook.',
+            resposta_mp.status_code,
+            payment_id,
+        )
+        return jsonify({"status": "received"}), 200
+    try:
+        pagamento = resposta_mp.json()
+    except ValueError:
+        current_app.logger.exception(
+            'Resposta inválida do Mercado Pago para o payment_id %s recebido pelo webhook.',
+            payment_id,
+        )
+        return jsonify({"status": "received"}), 200
+
+    try:
+        confirmar_pagamento_mercadopago(pagamento, payment_id)
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception(
+            'Erro de banco de dados ao processar o payment_id %s recebido pelo webhook.',
+            payment_id,
+        )
+    current_app.logger.info(
+        'Webhook Mercado Pago processado: payment_id=%s status=%s.',
+        payment_id,
+        pagamento.get('status') if isinstance(pagamento, dict) else 'resposta inválida',
+    )
     return jsonify({"status": "received"}), 200

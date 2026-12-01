@@ -184,6 +184,8 @@ class Pedido(db.Model):
     data_atualizacao = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     data_pagamento = db.Column(db.DateTime, nullable=True)
     lembrete_enviado = db.Column(Boolean, default=False, nullable=False)
+    payment_id = db.Column(db.String(100), nullable=True, index=True)
+    valor_total_pix = db.Column(db.Float, nullable=True)
 
     usuario = db.relationship('Usuario', backref=db.backref('pedidos', lazy=True))
 

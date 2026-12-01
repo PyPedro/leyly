@@ -1,5 +1,6 @@
 import json
 import os
+import requests
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -166,6 +167,7 @@ def test_marcar_separacao_em_lote_nao_atualiza_se_houver_pedido_nao_pago():
 def test_checkout_cria_pagamento_pix_mercado_pago_e_aguarda_confirmacao():
     app, nome, whatsapp = _criar_app_e_usuario()
     app.config['MERCADO_PAGO_ACCESS_TOKEN'] = 'TEST-TOKEN'
+    app.config['PUBLIC_STORE_URL'] = 'https://loja.leyly.com'
     with app.app_context():
         pedido = Pedido.query.one()
         pedido.nome_cliente = 'Mana Store - Nome do Pedido'
@@ -217,13 +219,15 @@ def test_checkout_cria_pagamento_pix_mercado_pago_e_aguarda_confirmacao():
             prazo_esperado = prazo_esperado.replace(microsecond=(prazo_esperado.microsecond // 1000) * 1000)
             assert data_expiracao.astimezone(timezone.utc).replace(tzinfo=None) == prazo_esperado
         assert payload_mp['payer'] == {'email': 'teste@leyly.com', 'first_name': 'Teste'}
-        assert payload_mp['notification_url'] == 'http://localhost/api/mercadopago/webhook'
+        assert payload_mp['notification_url'] == 'https://loja.leyly.com/api/mercadopago/webhook'
         with app.app_context():
             pedido = Pedido.query.get(1)
             assert pedido.status == 'PAGAMENTO'
             assert pedido.frete_tipo == 'Excursão'
             assert pedido.valor_total == 404
             assert pedido.frete_estimado == 10
+            assert pedido.payment_id == '123'
+            assert pedido.valor_total_pix == 414
             assert pedido.forma_pagamento == 'MERCADO_PAGO'
             itens_salvos = json.loads(pedido.itens)
             assert len(itens_salvos) == 1
@@ -453,6 +457,35 @@ def test_rota_de_retorno_bloqueia_link_expirado():
     assert retorno.status_code == 200
     assert 'Este link de pagamento expirou após 45 minutos sem atividade.' in retorno.get_data(as_text=True)
     assert resumo.get_json()['status'] == 'CANCELADO'
+
+
+def test_pix_gerado_nao_expira_nem_tem_estoque_cancelado_apos_45_minutos():
+    app, nome, whatsapp = _criar_app_e_usuario()
+    with app.app_context():
+        pedido = Pedido.query.one()
+        pedido.status = 'PAGAMENTO'
+        pedido.forma_pagamento = 'MERCADO_PAGO'
+        pedido.payment_id = '123'
+        pedido.valor_total_pix = 410
+        pedido.ultima_atividade_cliente_em = datetime.utcnow() - timedelta(minutes=46)
+        pedido_id = pedido.id
+        db.session.commit()
+
+    with app.test_client() as client:
+        client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
+        retorno = client.get(f'/pedido/{pedido_id}/retorno')
+        resumo = client.get(f'/api/pedidos/{pedido_id}/resumo')
+        with client.session_transaction() as sessao:
+            sessao['admin_logado'] = True
+        painel = client.get('/api/admin/pedidos')
+
+    assert retorno.status_code == 200
+    assert 'Aguardando a confirmação do pagamento pelo Mercado Pago.' in retorno.get_data(as_text=True)
+    assert resumo.get_json()['status'] == 'PAGAMENTO'
+    assert painel.status_code == 200
+    assert painel.get_json()[0]['total_pedido'] == 410
+    with app.app_context():
+        assert db.session.get(Pedido, pedido_id).status == 'PAGAMENTO'
 
 
 def test_vitrine_mostra_preco_com_acrescimo_de_um_porcento():
@@ -857,19 +890,71 @@ def test_webhook_confirma_pagamento_aprovado_validado_no_mercado_pago():
                 'transaction_amount': 400.0,
                 'external_reference': '1',
             }
-            resposta = client.post('/api/mercadopago/webhook', json={'data': {'id': '123'}})
+            respostas = [
+                client.post('/api/mercadopago/webhook', json={
+                    'type': 'payment',
+                    'data': {'id': '123'},
+                }),
+                client.post('/api/mercadopago/webhook?topic=payment&id=123'),
+                client.post('/api/mercadopago/webhook?type=payment&data.id=123'),
+                client.post('/api/mercadopago/webhook', json={
+                    'topic': 'payment',
+                    'id': '123',
+                }),
+            ]
 
-    assert resposta.status_code == 200
-    mock_get.assert_called_once_with(
+    assert all(resposta.status_code == 200 for resposta in respostas)
+    assert mock_get.call_count == len(respostas)
+    mock_get.assert_called_with(
         'https://api.mercadopago.com/v1/payments/123',
         headers={'Authorization': 'Bearer APP_USR-token-producao'},
-        timeout=10,
+        timeout=5,
     )
     with app.app_context():
         pedido = Pedido.query.one()
         assert pedido.status == 'PAGO'
         assert pedido.forma_pagamento == 'MERCADO_PAGO'
+        assert pedido.payment_id == '123'
         assert pedido.numero_separacao == 1
+        assert pedido.data_pagamento is not None
+
+
+def test_admin_verifica_pagamento_pix_e_confirma_pedido():
+    app, nome, whatsapp = _criar_app_e_usuario()
+    app.config['MERCADO_PAGO_ACCESS_TOKEN'] = 'APP_USR-token-producao'
+    with app.app_context():
+        pedido = Pedido.query.one()
+        pedido.status = 'PAGAMENTO'
+        pedido.forma_pagamento = 'MERCADO_PAGO'
+        pedido.payment_id = '123'
+        pedido.valor_total_pix = 410
+        pedido.frete_estimado = 10
+        db.session.commit()
+
+    with app.test_client() as client:
+        client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
+        with client.session_transaction() as sessao:
+            sessao['admin_logado'] = True
+        with patch('app.routes.requests.get') as mock_get:
+            mock_get.return_value.status_code = 200
+            mock_get.return_value.json.return_value = {
+                'status': 'approved',
+                'currency_id': 'BRL',
+                'transaction_amount': 410,
+                'external_reference': '1',
+            }
+            resposta = client.post('/api/admin/pedidos/1/verificar-pagamento')
+
+    assert resposta.status_code == 200
+    assert resposta.get_json()['aprovado'] is True
+    mock_get.assert_called_once_with(
+        'https://api.mercadopago.com/v1/payments/123',
+        headers={'Authorization': 'Bearer APP_USR-token-producao'},
+        timeout=5,
+    )
+    with app.app_context():
+        pedido = db.session.get(Pedido, 1)
+        assert pedido.status == 'PAGO'
         assert pedido.data_pagamento is not None
 
 
@@ -884,6 +969,23 @@ def test_webhook_ignora_id_pagamento_invalido_sem_consultar_api():
     assert resposta.status_code == 200
     assert resposta.get_json() == {'status': 'received'}
     mock_get.assert_not_called()
+    with app.app_context():
+        assert Pedido.query.one().status == 'ABERTO'
+
+
+def test_webhook_retorna_200_quando_mercado_pago_esta_indisponivel():
+    app, _, _ = _criar_app_e_usuario()
+    app.config['MERCADO_PAGO_ACCESS_TOKEN'] = 'APP_USR-token-producao'
+
+    with app.test_client() as client:
+        with patch('app.routes.requests.get', side_effect=requests.Timeout('timeout')):
+            resposta = client.post(
+                '/api/mercadopago/webhook',
+                json={'type': 'payment', 'data': {'id': '123'}},
+            )
+
+    assert resposta.status_code == 200
+    assert resposta.get_json() == {'status': 'received'}
     with app.app_context():
         assert Pedido.query.one().status == 'ABERTO'
 

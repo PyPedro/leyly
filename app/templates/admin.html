@@ -1188,6 +1188,7 @@
                     <h3 class="order-action-heading">Status do pedido</h3>
                     <div class="order-status-grid">
                         <div id="detalhe-acoes-pagamento" class="order-status-grid" style="grid-column: 1 / -1;">
+                            <button id="detalhe-verificar-pagamento" type="button" class="btn-primary btn-outline order-action-button" onclick="verificarPagamentoPedido()" hidden>Verificar pagamento</button>
                             <button type="button" class="btn-primary order-action-button order-status-success" onclick="confirmarPagamentoPedido()">💳 Marcar como pago</button>
                             <button id="detalhe-pagamento-fora-site" type="button" class="btn-primary order-action-button order-status-success" onclick="confirmarPagamentoPedido('FORA_DO_SITE')">✅ Marcar pago fora do site</button>
                         </div>
@@ -2456,6 +2457,10 @@
             document.getElementById('detalhe-excluir').hidden = p.status !== 'CONCLUIDO';
             document.getElementById('detalhe-acoes-pagamento').hidden =
                 !['ABERTO', 'PAGAMENTO', 'PENDENTE'].includes(p.status) && !cartaoAguardandoDecisao;
+            document.getElementById('detalhe-verificar-pagamento').hidden =
+                p.forma_pagamento !== 'MERCADO_PAGO'
+                || !p.payment_id
+                || !['ABERTO', 'PAGAMENTO', 'PENDENTE'].includes(p.status);
             document.getElementById('detalhe-pagamento-fora-site').hidden = cartaoAguardandoDecisao;
             document.getElementById('detalhe-separacao').hidden = p.status !== 'PAGO';
             document.getElementById('detalhe-enviar').hidden = !['PAGO', 'SEPARACAO', 'ENVIADO', 'CONCLUIDO'].includes(p.status);
@@ -2838,6 +2843,34 @@
                 alert(dados.mensagem);
             } catch (erro) {
                 alert(erro.message || 'Erro de comunicação ao confirmar o pagamento.');
+            }
+        }
+
+        async function verificarPagamentoPedido() {
+            const id = Number(document.getElementById('modalPedidoDetalhes').dataset.pedidoId);
+            const botao = document.getElementById('detalhe-verificar-pagamento');
+            const textoOriginal = botao.textContent;
+            botao.disabled = true;
+            botao.textContent = 'Consultando...';
+            try {
+                const resposta = await fetch(`/api/admin/pedidos/${id}/verificar-pagamento`, {
+                    method: 'POST',
+                    headers: { Accept: 'application/json' },
+                });
+                const dados = await resposta.json();
+                if (!resposta.ok || !dados.sucesso) {
+                    throw new Error(dados.mensagem || 'Não foi possível verificar o pagamento.');
+                }
+                if (dados.aprovado) {
+                    document.getElementById('modalPedidoDetalhes').style.display = 'none';
+                    carregarPainelUnificado();
+                }
+                alert(dados.mensagem || 'Pagamento ainda não aprovado pelo Mercado Pago.');
+            } catch (erro) {
+                alert(erro.message || 'Erro de comunicação ao verificar o pagamento.');
+            } finally {
+                botao.disabled = false;
+                botao.textContent = textoOriginal;
             }
         }
 
