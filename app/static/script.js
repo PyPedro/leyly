@@ -1696,7 +1696,7 @@ function inicializarCarrosselPromocoes() {
 }
 
 function inicializarCarrosselBanner() {
-    const banner = document.getElementById('inicio');
+    const banner = document.querySelector('.hero-section');
     const slides = Array.from(banner?.querySelectorAll('.hero-slide') || []);
     const pontos = Array.from(banner?.querySelectorAll('.hero-carousel-dot') || []);
     if (slides.length < 2) return;
@@ -1756,11 +1756,57 @@ function inicializarCarrosselBanner() {
 
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         window.setInterval(() => {
-            if (!pausado && !document.hidden) mostrarSlide(indiceAtual + 1);
+            if (!pausado && !document.hidden && !document.getElementById('heroModal')?.hidden) mostrarSlide(indiceAtual + 1);
         }, 5000);
     }
 }
 
+function inicializarModalHero() {
+    const modal = document.getElementById('heroModal');
+    if (!modal) return;
+    if (sessionStorage.getItem('leyly.heroModal.v1')) {
+        document.body.classList.add('hero-modal-closed');
+        return;
+    }
+
+    const fechar = () => {
+        if (modal.hidden) return;
+        modal.hidden = true;
+        document.body.classList.remove('hero-modal-open');
+        document.body.classList.add('hero-modal-closed');
+        document.querySelector('.main-header .logo-container')?.focus({ preventScroll: true });
+    };
+
+    sessionStorage.setItem('leyly.heroModal.v1', 'true');
+    modal.hidden = false;
+    document.body.classList.add('hero-modal-open');
+    modal.querySelector('.hero-modal-close')?.focus();
+    modal.querySelectorAll('[data-hero-close]').forEach(elemento => elemento.addEventListener('click', fechar));
+    modal.addEventListener('click', evento => {
+        if (evento.target === modal) fechar();
+    });
+    document.addEventListener('keydown', evento => {
+        if (modal.hidden) return;
+        if (evento.key === 'Escape') {
+            fechar();
+            return;
+        }
+        if (evento.key !== 'Tab') return;
+
+        const botoes = Array.from(modal.querySelectorAll('button:not(:disabled)'));
+        const primeiro = botoes[0];
+        const ultimo = botoes[botoes.length - 1];
+        if (evento.shiftKey && document.activeElement === primeiro) {
+            evento.preventDefault();
+            ultimo?.focus();
+        } else if (!evento.shiftKey && document.activeElement === ultimo) {
+            evento.preventDefault();
+            primeiro?.focus();
+        }
+    });
+}
+
+inicializarModalHero();
 inicializarCarrosselPromocoes();
 inicializarCarrosselBanner();
 

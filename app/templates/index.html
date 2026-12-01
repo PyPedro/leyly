@@ -100,12 +100,12 @@
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
     <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet"></noscript>
     
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=37">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=41">
 </head>
 <body>
 
     <a class="skip-link" href="#conteudo">Pular para o conteúdo principal</a>
-    <div class="announcement-bar">
+    <div id="inicio" class="announcement-bar">
         COMPRE DIRETO DE FÁBRICA <span>|</span> {% if pedido_sem_minimo %}COMPRA SEM PEDIDO MÍNIMO{% else %}PEDIDO MÍNIMO DE ATACADO: R$ 330,00{% endif %} <span>|</span> ENVIAMOS PARA TODO O BRASIL
     </div>
     <!-- Cabeçalho Principal -->
@@ -166,25 +166,33 @@
     </header>
 
     <main id="conteudo">
-    <section id="inicio" class="hero-section" aria-label="Banner principal">
-        <div class="hero-slides" aria-live="off">
-            {% for imagem in imagens_hero %}
-            <div class="hero-slide{% if loop.first %} is-active{% endif %}" data-hero-image="{{ url_for('static', filename=imagem) }}"{% if loop.first %} data-hero-loaded="true" style="background-image: url('{{ url_for('static', filename=imagem) }}');"{% endif %} aria-hidden="{{ 'false' if loop.first else 'true' }}"></div>
-            {% endfor %}
-        </div>
-        <div class="hero-overlay"></div>
-        {% if imagens_hero|length > 1 %}
-        <div class="hero-carousel-controls" aria-label="Controles do banner">
-            <button type="button" class="hero-carousel-arrow" data-hero-direction="-1" aria-label="Imagem anterior">‹</button>
-            <div class="hero-carousel-dots" role="group" aria-label="Selecionar imagem do banner">
+    <div id="heroModal" class="hero-modal" role="dialog" aria-modal="true" aria-label="Destaque da loja" hidden>
+        <div class="hero-modal-backdrop" data-hero-close></div>
+        <section class="hero-section" aria-label="Banner principal">
+            <button type="button" class="hero-modal-close" data-hero-close aria-label="Fechar destaque">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                    <path d="M18 6 6 18M6 6l12 12"></path>
+                </svg>
+            </button>
+            <div class="hero-slides" aria-live="off">
                 {% for imagem in imagens_hero %}
-                <button type="button" class="hero-carousel-dot{% if loop.first %} is-active{% endif %}" data-hero-index="{{ loop.index0 }}" aria-label="Mostrar imagem {{ loop.index }}" aria-current="{{ 'true' if loop.first else 'false' }}"></button>
+                <div class="hero-slide{% if loop.first %} is-active{% endif %}" data-hero-image="{{ url_for('static', filename=imagem) }}"{% if loop.first %} data-hero-loaded="true"{% endif %} aria-hidden="{{ 'false' if loop.first else 'true' }}">{% if loop.first %}<img class="hero-image" src="{{ url_for('static', filename=imagem) }}" alt="" loading="eager" fetchpriority="high" aria-hidden="true">{% endif %}</div>
                 {% endfor %}
             </div>
-            <button type="button" class="hero-carousel-arrow" data-hero-direction="1" aria-label="Próxima imagem">›</button>
-        </div>
-        {% endif %}
-    </section>
+            <div class="hero-overlay"></div>
+            {% if imagens_hero|length > 1 %}
+            <div class="hero-carousel-controls" aria-label="Controles do banner">
+                <button type="button" class="hero-carousel-arrow" data-hero-direction="-1" aria-label="Imagem anterior">‹</button>
+                <div class="hero-carousel-dots" role="group" aria-label="Selecionar imagem do banner">
+                    {% for imagem in imagens_hero %}
+                    <button type="button" class="hero-carousel-dot{% if loop.first %} is-active{% endif %}" data-hero-index="{{ loop.index0 }}" aria-label="Mostrar imagem {{ loop.index }}" aria-current="{{ 'true' if loop.first else 'false' }}"></button>
+                    {% endfor %}
+                </div>
+                <button type="button" class="hero-carousel-arrow" data-hero-direction="1" aria-label="Próxima imagem">›</button>
+            </div>
+            {% endif %}
+        </section>
+    </div>
 
     {% if not compras_ativas %}
     <div role="status" style="box-sizing: border-box; width: calc(100% - 32px); max-width: 1125px; margin: 48px auto; padding: 16px; background: #fff9df; border: 1px solid #f0e6b7; border-radius: 4px; color: #856404; font-size: 14px; line-height: 1.5;">
@@ -253,7 +261,7 @@
                 {% else %}
                 <div class="product-price product-price-pending">Preço pendente no estoque</div>
                 {% endif %}
-                <button class="btn-add-minimal" onclick='abrirModalGrade({{ p.id }}, {{ p.nome|tojson }}, {{ variantes_com_cor_hex(variantes_para_venda(p))|tojson }}, {{ (url_for("static", filename=imagem_para_carrinho) if imagem_para_carrinho else "")|tojson }}, {{ (p.codigo or "")|tojson }})' {% if not compras_ativas %}disabled aria-label="Compras temporariamente pausadas"{% endif %}>{{ 'Montar Grade' if compras_ativas else 'Compras pausadas' }}</button>
+                <button class="btn-add-minimal" onclick='abrirModalGrade({{ p.id }}, {{ p.nome|tojson }}, {{ variantes_com_cor_hex(variantes_para_venda(p))|tojson }}, {{ (url_for("static", filename=imagem_para_carrinho) if imagem_para_carrinho else "")|tojson }}, {{ (p.codigo or "")|tojson }})' {% if not compras_ativas %}disabled aria-label="Compras temporariamente pausadas"{% endif %}>{{ 'Escolher tamanhos' if compras_ativas else 'Compras pausadas' }}</button>
             </div>
         </article>
     {% endmacro %}
@@ -627,6 +635,6 @@
         const comprasAtivas = {{ 'true' if compras_ativas else 'false' }};
     </script>
     {% if config.get('ONESIGNAL_APP_ID') %}<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>{% endif %}
-    <script src="{{ url_for('static', filename='script.js') }}?v=41" defer></script>
+    <script src="{{ url_for('static', filename='script.js') }}?v=43" defer></script>
 </body>
 </html>
