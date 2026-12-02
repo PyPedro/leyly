@@ -515,6 +515,7 @@ def test_pix_gerado_nao_expira_nem_tem_estoque_cancelado_apos_45_minutos():
         pedido.status = 'PAGAMENTO'
         pedido.forma_pagamento = 'MERCADO_PAGO'
         pedido.payment_id = '123'
+        pedido.frete_estimado = 10
         pedido.valor_total_pix = 410
         pedido.ultima_atividade_cliente_em = datetime.utcnow() - timedelta(minutes=46)
         pedido_id = pedido.id
@@ -612,6 +613,7 @@ def test_resumo_do_pedido_so_libera_compartilhamento_apos_confirmacao():
             pedido.status = 'PAGO'
             pedido.frete_tipo = 'Excursão'
             pedido.frete_estimado = 10
+            pedido.valor_total_pix = 1683.07
             db.session.commit()
 
         resumo = client.get(f'/api/pedidos/{pedido_id}/resumo').get_json()
@@ -1541,6 +1543,7 @@ def test_admin_edita_pedido_e_cancela_devolvendo_estoque():
         pedido = Pedido.query.one()
         produto = Produto.query.one()
         pedido.frete_estimado = 15
+        pedido.valor_total_pix = 1683.07
         produto.imagem_url = 'img/logo.png'
         produto.variantes = json.dumps([{'cor': 'Preto', 'tamanhos': [
             {'nome': 'P', 'estoque': 6, 'preco': 100.0},
@@ -1617,12 +1620,14 @@ def test_admin_edita_pedido_e_cancela_devolvendo_estoque():
             assert pedido_atualizado.endereco == 'Rua Nova, 25 - Centro, Recife/PE - CEP: 50000000'
             assert pedido_atualizado.frete_tipo == 'Correios'
             assert pedido_atualizado.frete_estimado == 15
+            assert pedido_atualizado.valor_total_pix == 1683.07
             assert json.loads(pedido_atualizado.itens)[0]['quantidade'] == 5
             assert json.loads(produto_atualizado.variantes)[0]['tamanhos'][0]['estoque'] == 5
 
         pedido_admin = client.get('/api/admin/pedidos').get_json()[0]
         assert pedido_admin['cliente'] == 'Mana Store - Filial Centro'
         assert pedido_admin['observacao'] == 'Separar em embalagem presente.'
+        assert pedido_admin['total_pedido'] == 505
 
         cancelamento = client.post('/api/admin/pedidos/cancelar', json={'id': pedido_id})
         assert cancelamento.status_code == 200

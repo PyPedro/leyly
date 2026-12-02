@@ -231,11 +231,18 @@ def create_app():
                 conexao.execute(text('ALTER TABLE pedido ADD COLUMN frete_estimado FLOAT NOT NULL DEFAULT 0'))
             if 'forma_pagamento' not in colunas_pedido:
                 conexao.execute(text("ALTER TABLE pedido ADD COLUMN forma_pagamento VARCHAR(50) NOT NULL DEFAULT 'MERCADO_PAGO'"))
+            if 'frete_estimado' not in colunas_pedido or 'forma_pagamento' not in colunas_pedido:
+                from app.models import Pedido, recalcular_total_pedido
+
                 pedidos_legados = conexao.execute(text('SELECT id, itens, valor_total FROM pedido')).all()
                 for pedido_id, itens_json, valor_total in pedidos_legados:
                     try:
-                        itens = json.loads(itens_json or '[]')
-                        subtotal = sum(float(item.get('preco') or 0) * int(item.get('quantidade') or 0) for item in itens)
+                        pedido_legado = Pedido(
+                            itens=itens_json,
+                            frete_estimado=0,
+                            frete_tipo='Correios',
+                        )
+                        subtotal, _ = recalcular_total_pedido(pedido_legado)
                         total_antigo = float(valor_total or 0)
                     except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
                         continue

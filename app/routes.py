@@ -1,7 +1,7 @@
 import os
 from PIL import Image, ImageOps, UnidentifiedImageError
 from flask import Blueprint, abort, render_template, request, jsonify, redirect, url_for, session, current_app, flash, has_request_context
-from app.models import Produto, ProdutoImagem, Usuario, Pedido, CarrinhoVisitante, Admin, Visita, ImagemSite, ImportacaoEstoque, ConfiguracaoLoja, EstoqueMovimento, preco_com_acrescimo, preco_final_com_desconto
+from app.models import Produto, ProdutoImagem, Usuario, Pedido, CarrinhoVisitante, Admin, Visita, ImagemSite, ImportacaoEstoque, ConfiguracaoLoja, EstoqueMovimento, preco_com_acrescimo, preco_final_com_desconto, recalcular_total_pedido
 from app import db
 from flask_login import login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -1066,10 +1066,7 @@ def api_recuperar_pedido(pedido_id):
                 if resultado is None:
                     raise ValueError("Não foi possível reservar a variação recuperada.")
         novo_pedido.itens = json.dumps(itens_recuperados, ensure_ascii=False)
-        novo_pedido.valor_total = round(sum(
-            round(float(item['preco']) * 100) * int(item['quantidade'])
-            for item in itens_recuperados
-        ) / 100, 2)
+        recalcular_total_pedido(novo_pedido)
         novo_pedido.criado_em = datetime.utcnow()
         novo_pedido.data_atualizacao = datetime.utcnow()
         db.session.commit()
@@ -1512,6 +1509,7 @@ def admin_imprimir_pedidos_em_lote():
     produtos_por_id = {produto.id: produto for produto in produtos}
     for pedido in pedidos:
         pedido.itens_para_pdf = itens_por_pedido[pedido.id]
+        _, pedido.total_pedido = recalcular_total_pedido(pedido)
         for item in pedido.itens_para_pdf:
             id_produto = item.get('id')
             produto = produtos_por_id.get(int(id_produto)) if str(id_produto).isdigit() else None
@@ -1652,7 +1650,11 @@ def api_admin_pedidos():
     produtos_por_id = {produto.id: produto for produto in produtos}
     resultado = []
     agora_atividade = datetime.utcnow()
+    totais_corrigidos = False
     for p in pedidos:
+        valor_total_anterior = p.valor_total
+        subtotal, total_pedido = recalcular_total_pedido(p)
+        totais_corrigidos = totais_corrigidos or valor_total_anterior != subtotal
         itens_enriquecidos = []
         if p.itens and p.itens != '[]':
             for item in json.loads(p.itens):
@@ -1677,14 +1679,10 @@ def api_admin_pedidos():
         ultima_atividade = ultima_atividade_pedido(p)
         resultado.append({
             "id": p.id, "numero_separacao": numeros_pedidos_pagos.get(p.id), "referencia_visitante": referencias_visitantes.get(p.id), "cliente": p.nome_cliente or (p.usuario.nome if p.usuario else 'Cliente não identificado'), "whatsapp": p.usuario.whatsapp if p.usuario else None, "whatsapp_url": link_whatsapp_cliente(p.usuario.whatsapp if p.usuario else None), "nome_cliente": p.nome_cliente or (p.usuario.nome if p.usuario else 'Cliente não identificado'), "observacao": p.observacao or '', "endereco": p.endereco, "frete_tipo": p.frete_tipo,
-            "status": p.status, "forma_pagamento": p.forma_pagamento, "total": p.valor_total or 0,
+            "status": p.status, "forma_pagamento": p.forma_pagamento, "total": subtotal,
             "payment_id": p.payment_id,
             "minutos_inativo": max(0, int((agora_atividade - ultima_atividade).total_seconds() // 60)),
-            "total_pedido": p.valor_total_pix if p.valor_total_pix is not None else (
-                (p.valor_total or 0) + (
-                    (p.frete_estimado or 0) if p.frete_tipo == 'Excursão' else 0
-                )
-            ),
+            "total_pedido": total_pedido,
             "frete_estimado": p.frete_estimado or 0, "itens": itens_enriquecidos, "aberto_em": utc_para_recife(p.criado_em).strftime('%d/%m/%Y %H:%M'), "atualizado": utc_para_recife(p.data_atualizacao).strftime('%d/%m %H:%M'), "no_periodo": data_dentro_periodo(data_referencia_pedido(p), inicio, fim_exclusivo)
         })
 
@@ -1737,6 +1735,17 @@ def api_admin_pedidos():
             'atualizado': utc_para_recife(carrinho_visitante.data_atualizacao).strftime('%d/%m %H:%M'),
             'no_periodo': True,
         })
+
+    if totais_corrigidos:
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception('Falha ao persistir totais recalculados dos pedidos no painel.')
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "Não foi possível atualizar os totais dos pedidos.",
+            }), 500
 
     resposta = jsonify(resultado)
     resposta.headers['Cache-Control'] = 'private, no-store'
@@ -1816,6 +1825,7 @@ def api_admin_carrinhos_abandonados():
                 produto.codigo if produto else item.get('referencia') or item.get('codigo') or '-'
             )
 
+        _, total_pedido = recalcular_total_pedido(pedido)
         ultima_atividade = ultima_atividade_pedido(pedido)
         minutos_decorridos = max(0, int((agora - ultima_atividade).total_seconds() // 60))
         resultado.append({
@@ -1826,9 +1836,7 @@ def api_admin_carrinhos_abandonados():
             "itens": itens,
             "status": pedido.status,
             "forma_pagamento": pedido.forma_pagamento,
-            "total": (pedido.valor_total or 0) + (
-                (pedido.frete_estimado or 0) if pedido.frete_tipo == 'Excursão' else 0
-            ),
+            "total": total_pedido,
             "frete_tipo": pedido.frete_tipo or 'Não selecionado',
             "atualizado": utc_para_recife(pedido.data_atualizacao or datetime.utcnow()).strftime('%d/%m/%Y %H:%M'),
             "minutos_decorridos": minutos_decorridos,
@@ -2403,7 +2411,7 @@ def api_admin_editar_pedido():
             'estoque': int(tamanho_produto.get('estoque') or 0),
         }
 
-    subtotal_novo = sum(float(item.get('preco') or 0) * int(item['quantidade']) for item in itens_novos)
+    subtotal_novo, _ = recalcular_total_pedido(pedido, itens_novos)
     if pedido.status in {'PAGO', 'SEPARACAO'} and subtotal_novo < VALOR_MINIMO_ATACADO and not pedido.usuario.pedido_sem_minimo:
         return jsonify({"sucesso": False, "mensagem": f"O pedido confirmado não pode ficar abaixo do mínimo de R$ {VALOR_MINIMO_ATACADO:,.2f}."}), 409
     for alteracao in alteracoes_estoque.values():
@@ -2422,14 +2430,13 @@ def api_admin_editar_pedido():
                     motivo='Edição do pedido pelo administrador',
                     pedido_id=pedido.id,
                 )
-        subtotal_novo = sum(float(item.get('preco') or 0) * int(item.get('quantidade') or 0) for item in itens_novos)
         pedido.itens = json.dumps(itens_novos, ensure_ascii=False)
-        pedido.valor_total = round(subtotal_novo, 2)
         pedido.frete_estimado = max(0, float(pedido.frete_estimado or 0))
         pedido.endereco = endereco.strip() or None
         pedido.frete_tipo = frete_tipo.strip() or 'Não selecionado'
         pedido.nome_cliente = nome_cliente.strip()
         pedido.observacao = observacao.strip() or None
+        _, total_pedido = recalcular_total_pedido(pedido)
         pedido.data_atualizacao = datetime.utcnow()
         db.session.commit()
     except (TypeError, ValueError) as erro:
@@ -2443,9 +2450,7 @@ def api_admin_editar_pedido():
     return jsonify({
         "sucesso": True,
         "total": pedido.valor_total,
-        "total_pedido": (pedido.valor_total or 0) + (
-            (pedido.frete_estimado or 0) if pedido.frete_tipo == 'Excursão' else 0
-        ),
+        "total_pedido": total_pedido,
     })
 
 @main_bp.route('/api/admin/pedidos/cancelar', methods=['POST'])
@@ -2885,10 +2890,7 @@ def admin_recuperar_pedido_1382():
                 )
 
         pedido.itens = json.dumps(itens_recuperados, ensure_ascii=False)
-        pedido.valor_total = sum(
-            round(float(item['preco']) * 100) * int(item['quantidade'])
-            for item in itens_recuperados
-        ) / 100
+        recalcular_total_pedido(pedido)
         pedido.status = 'PAGO'
         pedido.data_pagamento = datetime.utcnow()
         pedido.data_atualizacao = pedido.data_pagamento
@@ -3662,9 +3664,7 @@ def api_admin_usuarios():
         "pedidos": sum(1 for pedido in u.pedidos if pedido.status in STATUS_PEDIDOS_PAGOS),
         "total_pedidos": len(u.pedidos),
         "valores_pedidos": [
-            (pedido.valor_total or 0) + (
-                (pedido.frete_estimado or 0) if pedido.frete_tipo == 'Excursão' else 0
-            )
+            recalcular_total_pedido(pedido)[1]
             for pedido in u.pedidos
             if pedido.itens and pedido.itens != '[]'
         ],
@@ -3752,7 +3752,11 @@ def api_admin_historico_pedidos_usuario(usuario_id):
                 item_formatado['referencia'] = referencia
             itens_formatados.append(item_formatado)
         data_referencia = data_referencia_pedido(pedido)
-        subtotal_itens = None if itens_recuperados else pedido.valor_total or 0
+        subtotal_itens, total_pedido = (
+            (None, None)
+            if itens_recuperados
+            else recalcular_total_pedido(pedido)
+        )
         frete = None if itens_recuperados else pedido.frete_estimado or 0
         resultado.append({
             "id": pedido.id,
@@ -3760,10 +3764,7 @@ def api_admin_historico_pedidos_usuario(usuario_id):
             "subtotal_itens": subtotal_itens,
             "frete": frete,
             "frete_tipo": pedido.frete_tipo,
-            "total_pedido": (
-                None if itens_recuperados else
-                subtotal_itens + (frete if pedido.frete_tipo == 'Excursão' else 0)
-            ),
+            "total_pedido": total_pedido,
             "forma_pagamento": pedido.forma_pagamento,
             "data": utc_para_recife(data_referencia).strftime('%d/%m/%Y %H:%M') if data_referencia else "Data não informada",
             "itens_recuperados": itens_recuperados,
@@ -4443,9 +4444,9 @@ def sync_carrinho():
 
     if not novo_carrinho and pedido:
         pedido.itens = '[]'
-        pedido.valor_total = 0
         pedido.frete_estimado = 0
         pedido.observacao = None
+        recalcular_total_pedido(pedido)
         converter_carrinho_visitante(pedido)
         db.session.commit()
         session.pop(CHAVE_SESSAO_CARRINHO_VISITANTE, None)
@@ -4484,10 +4485,9 @@ def sync_carrinho():
             )
 
         pedido.itens = json.dumps(carrinho_ajustado)
-        subtotal_centavos = sum(round(float(item['preco']) * 100) * int(item['quantidade']) for item in carrinho_ajustado)
-        pedido.valor_total = subtotal_centavos / 100
         pedido.frete_estimado = round(valor_frete * 100) / 100
         pedido.frete_tipo = frete_tipo
+        recalcular_total_pedido(pedido)
         pedido.observacao = observacao.strip() or None
         if endereco_envio: pedido.endereco = endereco_envio
         pedido.status = 'ABERTO'
@@ -4636,8 +4636,7 @@ def checkout_pagamento():
             return jsonify({"sucesso": False, "mensagem": f"O produto '{produto.nome}' está sem preço ou indisponível no estoque."}), 409
         item.update(precos_para_venda(produto, tamanho['preco']))
     pedido.itens = json.dumps(itens_reservados)
-    subtotal_centavos = sum(round(float(i['preco']) * 100) * int(i['quantidade']) for i in itens_reservados)
-    subtotal = subtotal_centavos / 100
+    subtotal, _ = recalcular_total_pedido(pedido)
     if subtotal < VALOR_MINIMO_ATACADO and not current_user.pedido_sem_minimo:
         return jsonify({"sucesso": False, "mensagem": f"Para finalizar a compra, o pedido mínimo é de R$ {VALOR_MINIMO_ATACADO:,.2f}. Adicione mais produtos ao carrinho."})
 
@@ -4661,8 +4660,8 @@ def checkout_pagamento():
             return jsonify({"sucesso": False, "mensagem": erro_estoque}), 409
 
     pedido.frete_tipo = frete_tipo
-    pedido.valor_total = subtotal
     pedido.frete_estimado = frete
+    subtotal, total_pagamento = recalcular_total_pedido(pedido)
     pedido.observacao = observacao.strip() or None
     if frete_tipo == 'Retirada em Surubim':
         pedido.endereco = 'Retirada em Surubim'
@@ -4763,7 +4762,6 @@ def checkout_pagamento():
                 scheme = 'https'
             notification_url = f'{scheme}://{request_host}/api/mercadopago/webhook'
 
-    total_pagamento = subtotal + (frete if frete_tipo == 'Excursão' else 0)
     pedido.status = 'PAGAMENTO'
     pedido.forma_pagamento = 'MERCADO_PAGO'
     pedido.data_atualizacao = datetime.utcnow()
@@ -4875,21 +4873,12 @@ def dados_resumo_pedido(pedido):
         )
 
     try:
-        subtotal_centavos = sum(
-            round(float(item.get('preco') or 0) * 100) * int(item.get('quantidade') or 0)
-            for item in itens
-        )
+        subtotal, total = recalcular_total_pedido(pedido)
         frete = round(float(pedido.frete_estimado or 0) * 100) / 100
     except (TypeError, ValueError, OverflowError):
         current_app.logger.exception('Valores inválidos ao preparar o resumo do pedido %s.', pedido.id)
         raise ValueError('Não foi possível calcular os valores deste pedido.')
 
-    subtotal = subtotal_centavos / 100
-    total = (
-        round(float(pedido.valor_total_pix) * 100) / 100
-        if pedido.valor_total_pix is not None
-        else subtotal + (frete if pedido.frete_tipo == 'Excursão' else 0)
-    )
     itens_resumo = [{
         **item,
         'total_linha': float(item.get('preco') or 0) * int(item.get('quantidade') or 0),

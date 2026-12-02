@@ -28,6 +28,50 @@ def preco_final_com_desconto(preco_base, tipo, valor):
     return float(max(Decimal('0'), preco_final).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
 
 
+def recalcular_total_pedido(pedido, itens=None):
+    persistir_subtotal = itens is None
+    if itens is None:
+        try:
+            itens = json.loads(pedido.itens or '[]')
+        except (TypeError, json.JSONDecodeError) as erro:
+            raise ValueError('Não foi possível carregar os itens deste pedido.') from erro
+    if not isinstance(itens, list) or any(not isinstance(item, dict) for item in itens):
+        raise ValueError('Não foi possível carregar os itens deste pedido.')
+
+    subtotal_centavos = 0
+    try:
+        for item in itens:
+            quantidade = int(item.get('quantidade') or 0)
+            if quantidade < 0:
+                raise ValueError('A quantidade de um item do pedido é inválida.')
+            if quantidade == 0:
+                continue
+            preco = Decimal(str(item.get('preco') or 0))
+            if not preco.is_finite() or preco < 0:
+                raise ValueError('O preço de um item do pedido é inválido.')
+            preco_centavos = int(
+                (preco * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+            )
+            subtotal_centavos += preco_centavos * quantidade
+
+        subtotal = Decimal(subtotal_centavos) / 100
+        frete = Decimal(str(pedido.frete_estimado or 0))
+        if not frete.is_finite() or frete < 0:
+            raise ValueError('O valor do frete do pedido é inválido.')
+        frete_incluido = (
+            int((frete * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+            if pedido.frete_tipo == 'Excursão'
+            else 0
+        )
+        total_centavos = max(0, subtotal_centavos + frete_incluido)
+    except (InvalidOperation, TypeError, ValueError, OverflowError) as erro:
+        raise ValueError('Não foi possível calcular os valores deste pedido.') from erro
+
+    if pedido is not None and persistir_subtotal:
+        pedido.valor_total = float(subtotal)
+    return float(subtotal), total_centavos / 100
+
+
 class Produto(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     codigo = db.Column(db.String(50), nullable=True)

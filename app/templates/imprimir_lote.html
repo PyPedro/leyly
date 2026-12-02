@@ -103,7 +103,7 @@
                     <p><strong>Quantidade total de itens:</strong> {{ subtotal.quantidade }}</p>
                     <p><strong>Subtotal dos produtos:</strong> R$ {{ '%.2f'|format(subtotal.valor)|replace('.', ',') }}</p>
                     <p><strong>Frete estimado:</strong> R$ {{ '%.2f'|format(pedido.frete_estimado or 0)|replace('.', ',') }} ({{ 'incluído no total' if pedido.frete_tipo == 'Excursão' else 'não incluído no total' }})</p>
-                    <h2>Total da compra: R$ {{ '%.2f'|format((pedido.valor_total or 0) + ((pedido.frete_estimado or 0) if pedido.frete_tipo == 'Excursão' else 0))|replace('.', ',') }}</h2>
+                    <h2>Total da compra: R$ {{ '%.2f'|format(pedido.total_pedido or 0)|replace('.', ',') }}</h2>
                 </div>
             </article>
             {% endfor %}
