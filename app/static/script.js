@@ -1,6 +1,7 @@
 let carrinho = [];
 const CHAVE_CARRINHO_LOCAL = 'leyly_carrinho';
 const CHAVE_RETOMADA_CHECKOUT = 'leyly_checkout_pendente';
+const CHAVE_CHECKOUT_IDEMPOTENCIA = 'leyly_checkout_idempotency_key';
 let pedidoAtualId = null;
 let carrinhoLocalDisponivel = false;
 const fretesValidos = ['Correios', 'Excursão', 'Retirada em Surubim'];
@@ -15,8 +16,9 @@ let temporizadorObservacaoPedido = null;
 let temporizadorStatusPix = null;
 let pedidoPixMonitoradoId = null;
 let acompanhamentoPixAtivo = false;
-let checkoutProcessando = false;
+let isSubmitting = false;
 let checkoutConcluido = false;
+let checkoutIdempotencyKey = null;
 let sincronizacaoCarrinhoPendente = Promise.resolve();
 const DDDS_BRASIL = new Set([
     '11', '12', '13', '14', '15', '16', '17', '18', '19',
@@ -60,19 +62,6 @@ function mesmaVariacaoCarrinho(itemA, itemB) {
     return String(itemA.id) === String(itemB.id)
         && String(itemA.cor || '').trim().toLocaleLowerCase() === String(itemB.cor || '').trim().toLocaleLowerCase()
         && String(itemA.tamanho || '').trim().toLocaleLowerCase() === String(itemB.tamanho || '').trim().toLocaleLowerCase();
-}
-
-function mesclarCarrinhos(itensConta, itensConvidado) {
-    const itensMesclados = itensConta.map(item => ({ ...item }));
-    itensConvidado.forEach(itemConvidado => {
-        const itemExistente = itensMesclados.find(item => mesmaVariacaoCarrinho(item, itemConvidado));
-        if (itemExistente) {
-            itemExistente.quantidade = Number(itemExistente.quantidade || 0) + Number(itemConvidado.quantidade || 0);
-        } else {
-            itensMesclados.push({ ...itemConvidado });
-        }
-    });
-    return itensMesclados;
 }
 
 function salvarRetomadaCheckout() {
@@ -197,6 +186,35 @@ function limparCarrinhoLocal() {
     }
 }
 
+function obterChaveCheckoutIdempotencia() {
+    if (checkoutIdempotencyKey) return checkoutIdempotencyKey;
+    try {
+        checkoutIdempotencyKey = sessionStorage.getItem(CHAVE_CHECKOUT_IDEMPOTENCIA);
+        if (checkoutIdempotencyKey) return checkoutIdempotencyKey;
+    } catch (erro) {
+        console.error('Não foi possível recuperar a chave de idempotência do checkout:', erro);
+    }
+
+    checkoutIdempotencyKey = window.crypto?.randomUUID
+        ? window.crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    try {
+        sessionStorage.setItem(CHAVE_CHECKOUT_IDEMPOTENCIA, checkoutIdempotencyKey);
+    } catch (erro) {
+        console.error('Não foi possível salvar a chave de idempotência do checkout:', erro);
+    }
+    return checkoutIdempotencyKey;
+}
+
+function limparChaveCheckoutIdempotencia() {
+    checkoutIdempotencyKey = null;
+    try {
+        sessionStorage.removeItem(CHAVE_CHECKOUT_IDEMPOTENCIA);
+    } catch (erro) {
+        console.error('Não foi possível limpar a chave de idempotência do checkout:', erro);
+    }
+}
+
 function trocarImagemProduto(botao, imagemUrl) {
     const galeria = botao.closest('.product-gallery');
     const imagemPrincipal = galeria ? galeria.querySelector('.product-main-image') : null;
@@ -277,7 +295,7 @@ function fecharModalCustom() {
 
 function resetarPedidoExpirado() {
     pararAcompanhamentoPagamentoPix();
-    checkoutProcessando = false;
+    isSubmitting = false;
     checkoutConcluido = false;
     carrinho = [];
     pedidoAtualId = null;
@@ -772,7 +790,7 @@ function atualizarEstadoBotaoCheckout() {
         return;
     }
 
-    if (checkoutProcessando) {
+    if (isSubmitting) {
         botaoCheckout.disabled = true;
         if (avisoCheckout) {
             avisoCheckout.hidden = false;
@@ -962,19 +980,10 @@ function sincronizarCarrinhoServidor(atividadeCliente = true) {
                 if (resposta.ok) {
                     if (Object.prototype.hasOwnProperty.call(dados, 'pedido_id')) pedidoAtualId = dados.pedido_id;
                     if (Array.isArray(dados.carrinho)) {
-                        carrinho = carrinho.map(item => {
-                            const itemServidor = dados.carrinho.find(itemSalvo =>
-                                mesmaVariacaoCarrinho(itemSalvo, item)
-                            );
-                            return itemServidor
-                                ? {
-                                    ...item,
-                                    preco: Number(itemServidor.preco),
-                                    preco_original: Number(itemServidor.preco_original ?? itemServidor.preco),
-                                    referencia: itemServidor.referencia || item.referencia,
-                                }
-                                : item;
-                        });
+                        carrinho = dados.carrinho.map((item, indice) => ({
+                            ...item,
+                            cartId: item.cartId || `${item.id}_${item.cor || 'sem-cor'}_${item.tamanho || indice}`,
+                        }));
                         salvarCarrinhoLocal();
                         atualizarCarrinho(false);
                     }
@@ -1053,20 +1062,10 @@ function sincronizarCarrinhoVisitante(atividadeCliente = true) {
                 };
             }
             if (Array.isArray(dados.carrinho)) {
-                carrinho = carrinho.map(item => {
-                    const itemServidor = dados.carrinho.find(itemSalvo =>
-                        mesmaVariacaoCarrinho(itemSalvo, item)
-                    );
-                    return itemServidor
-                        ? {
-                            ...item,
-                            preco: Number(itemServidor.preco),
-                            preco_original: Number(itemServidor.preco_original ?? itemServidor.preco),
-                            referencia: itemServidor.referencia || item.referencia,
-                            estoqueMax: Number(itemServidor.estoqueMax ?? item.estoqueMax),
-                        }
-                        : item;
-                });
+                carrinho = dados.carrinho.map((item, indice) => ({
+                    ...item,
+                    cartId: item.cartId || `${item.id}_${item.cor || 'sem-cor'}_${item.tamanho || indice}`,
+                }));
                 salvarCarrinhoLocal();
                 atualizarCarrinho(false);
             }
@@ -1120,7 +1119,7 @@ async function restaurarCarrinhoSalvo(retomadaCheckout = null) {
         const itensSalvos = Array.isArray(dados.carrinho) ? dados.carrinho : [];
         pedidoAtualId = dados.pedido_id || null;
         const itensRestaurados = temSnapshotLocal
-            ? (retomadaCheckout ? mesclarCarrinhos(itensSalvos, itensLocais) : itensLocais)
+            ? itensLocais
             : itensSalvos;
         carrinho = itensRestaurados.map((item, indice) => ({
             ...item,
@@ -1252,6 +1251,9 @@ function atualizarResumoFrete() {
 function esvaziarCarrinhoPedido() {
     pararAcompanhamentoPagamentoPix();
     carrinho = [];
+    pedidoAtualId = null;
+    carrinhoReservadoNoInicio = false;
+    reservaInicialCarrinho = [];
     freteSelecionadoValor = 0;
     freteSelecionadoTipo = 'Não selecionado';
     observacaoPedido = '';
@@ -1262,6 +1264,7 @@ function esvaziarCarrinhoPedido() {
     atualizarResumoFrete();
     atualizarCarrinho(false);
     limparCarrinhoLocal();
+    limparChaveCheckoutIdempotencia();
 }
 
 function pararAcompanhamentoPagamentoPix() {
@@ -1403,6 +1406,7 @@ window.addEventListener('pageshow', () => {
 
 async function finalizarPedido(event) {
     event?.preventDefault();
+    if (isSubmitting || checkoutConcluido) return;
     const metodoPagamento = document.querySelector('input[name="metodoPagamento"]:checked')?.value || 'pix';
 
     if (!comprasAtivas) {
@@ -1439,9 +1443,9 @@ async function finalizarPedido(event) {
     }
 
     const btnCheckout = document.getElementById('checkoutButton');
-    checkoutProcessando = true;
+    isSubmitting = true;
     if (btnCheckout) {
-        btnCheckout.innerText = 'Preparando pedido...';
+        btnCheckout.innerHTML = '<span class="checkout-spinner" aria-hidden="true"></span> Preparando pedido...';
     }
     atualizarEstadoBotaoCheckout();
 
@@ -1449,7 +1453,7 @@ async function finalizarPedido(event) {
         const sincronizacao = await sincronizarCarrinhoServidor();
         if (!sincronizacao.sucesso) {
             mostrarAviso(sincronizacao.mensagem || 'Não foi possível atualizar sua sacola.', 'Sacola indisponível');
-            checkoutProcessando = false;
+            isSubmitting = false;
             if (btnCheckout) {
                 btnCheckout.innerText = 'Finalizar Pedido';
             }
@@ -1459,7 +1463,10 @@ async function finalizarPedido(event) {
 
         const response = await fetch('/checkout-mercadopago', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'Idempotency-Key': obterChaveCheckoutIdempotencia(),
+            },
             body: JSON.stringify({
                 forma_pagamento: metodoPagamento,
                 frete_tipo: freteSelecionadoTipo,
@@ -1467,6 +1474,7 @@ async function finalizarPedido(event) {
             }),
         });
         const data = await response.json();
+        if (!data.checkout_em_processamento) limparChaveCheckoutIdempotencia();
 
         if (
             response.ok &&
@@ -1488,7 +1496,7 @@ async function finalizarPedido(event) {
                 !data.url_whatsapp
             ) {
                 mostrarAviso(data.message || data.mensagem || data.error || 'Não foi possível registrar o pedido para pagamento com cartão.', 'Não foi possível finalizar');
-                checkoutProcessando = false;
+                isSubmitting = false;
                 if (btnCheckout) {
                     btnCheckout.innerText = 'Finalizar Pedido';
                 }
@@ -1503,7 +1511,7 @@ async function finalizarPedido(event) {
 
         if (!response.ok || data.error || data.sucesso === false) {
             mostrarAviso(data.mensagem || data.error || 'Erro ao gerar PIX, tente novamente.', 'Não foi possível gerar o PIX');
-            checkoutProcessando = false;
+            isSubmitting = false;
             if (btnCheckout) {
                 btnCheckout.innerText = 'Finalizar Pedido';
             }
@@ -1526,8 +1534,9 @@ async function finalizarPedido(event) {
             if (!secaoPix || !painelPix || !imagemPix || !codigoPix) {
                 throw new Error('Não foi possível exibir os dados do pagamento PIX.');
             }
-            checkoutProcessando = false;
+            isSubmitting = false;
             checkoutConcluido = true;
+            esvaziarCarrinhoPedido();
             secaoPix.hidden = false;
             secaoPix.classList.remove('hidden');
             const pixExpirado = document.getElementById('pixExpiredStatus');
@@ -1539,7 +1548,6 @@ async function finalizarPedido(event) {
             codigoPix.value = data.qr_code;
             painelPix.classList.remove('hidden');
             atualizarMetodoPagamentoSelecionado();
-            limparCarrinhoLocal();
             const statusPagamentoPix = document.getElementById('pixPaymentStatus');
             if (statusPagamentoPix) statusPagamentoPix.textContent = 'Aguardando confirmação do pagamento pelo Mercado Pago.';
             acompanharPagamentoPix(data.pedido_id);
@@ -1559,7 +1567,7 @@ async function finalizarPedido(event) {
             window.location.href = data.url_whatsapp;
         } else {
             mostrarAviso(data.mensagem || 'Não foi possível concluir o pedido.', 'Atenção');
-            checkoutProcessando = false;
+            isSubmitting = false;
             if (btnCheckout) {
                 btnCheckout.innerText = 'Finalizar Pedido';
             }
@@ -1568,7 +1576,7 @@ async function finalizarPedido(event) {
     } catch (error) {
         console.error('Não foi possível concluir o pedido:', error);
         mostrarAviso('Erro de conexão ao processar o pedido.', 'Erro de Conexão');
-        checkoutProcessando = false;
+        isSubmitting = false;
         if (btnCheckout) {
             btnCheckout.innerText = 'Finalizar Pedido';
         }

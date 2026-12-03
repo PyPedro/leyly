@@ -1209,6 +1209,24 @@ body {
     opacity: .72;
 }
 
+.checkout-spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-right: 7px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    vertical-align: -2px;
+    animation: checkout-spinner-rotate .7s linear infinite;
+}
+
+@keyframes checkout-spinner-rotate {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
 .checkout-blocker {
     margin: 10px 0 4px;
     padding: 9px 11px;

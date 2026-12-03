@@ -168,6 +168,65 @@ def test_sync_do_carrinho_ignora_preco_do_navegador_e_grava_preco_final(recovery
         assert pedido.valor_total == 32.32
 
 
+def test_sync_substitui_quantidade_e_deduplica_variacoes(recovery_app):
+    app, (_, usuario_id, produto_id) = recovery_app
+    with app.app_context():
+        usuario = db.session.get(Usuario, usuario_id)
+        nome = usuario.nome
+        whatsapp = usuario.whatsapp
+
+    itens_com_duplicata = [
+        {'id': produto_id, 'cor': 'Preto', 'tamanho': 'P', 'quantidade': 2},
+        {'id': produto_id, 'cor': 'preto', 'tamanho': 'p', 'quantidade': 3},
+    ]
+    with app.test_client() as client:
+        client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
+        primeira_sync = client.post('/api/carrinho/sync', json={
+            'frete_tipo': 'Retirada em Surubim',
+            'carrinho': itens_com_duplicata,
+        })
+        segunda_sync = client.post('/api/carrinho/sync', json={
+            'frete_tipo': 'Retirada em Surubim',
+            'carrinho': itens_com_duplicata,
+        })
+
+    assert primeira_sync.status_code == 200
+    assert segunda_sync.status_code == 200
+    with app.app_context():
+        pedido = Pedido.query.one()
+        itens_salvos = json.loads(pedido.itens)
+        assert len(itens_salvos) == 1
+        assert itens_salvos[0]['quantidade'] == 3
+        assert pedido.valor_total == 96.96
+        produto = db.session.get(Produto, produto_id)
+        tamanho = json.loads(produto.variantes)[0]['tamanhos'][0]
+        assert tamanho['estoque'] == 7
+
+
+def test_sacola_visitante_deduplica_variacoes_sem_somar_quantidades(recovery_app):
+    app, (_, _, produto_id) = recovery_app
+    with app.test_client() as client:
+        resposta = client.post('/api/carrinho/visitante', json={
+            'nome': 'Cliente Visitante',
+            'whatsapp': '(81) 9 9999-9999',
+            'carrinho': [
+                {'id': produto_id, 'cor': 'Preto', 'tamanho': 'P', 'quantidade': 2},
+                {'id': produto_id, 'cor': 'preto', 'tamanho': 'p', 'quantidade': 3},
+            ],
+        })
+
+    assert resposta.status_code == 200
+    assert len(resposta.get_json()['carrinho']) == 1
+    assert resposta.get_json()['carrinho'][0]['quantidade'] == 3
+    assert resposta.get_json()['carrinho'][0]['preco'] == 32.32
+    with app.app_context():
+        carrinho_visitante = CarrinhoVisitante.query.one()
+        itens_salvos = json.loads(carrinho_visitante.itens)
+        assert len(itens_salvos) == 1
+        assert itens_salvos[0]['quantidade'] == 3
+        assert carrinho_visitante.valor_total == 96.96
+
+
 def test_login_com_nome_e_whatsapp_inicia_checkout_sem_cadastro_previo(recovery_app):
     app, (_, usuario_existente_id, produto_id) = recovery_app
     with app.app_context():
@@ -293,7 +352,7 @@ def test_sacola_visitante_salva_identificacao_e_exibe_whatsapp_no_painel(recover
     assert sincronizacao.status_code == 200
     assert pagina.status_code == 200
     html_pagina = pagina.get_data(as_text=True)
-    assert 'script.js?v=44' in html_pagina
+    assert 'script.js?v=46' in html_pagina
     assert 'identificacaoModal' in html_pagina
     assert 'identificacaoClienteInicial' in html_pagina
     assert 'Maria Cliente' in html_pagina

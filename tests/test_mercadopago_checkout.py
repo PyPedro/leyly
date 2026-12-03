@@ -241,6 +241,32 @@ def test_checkout_cria_pagamento_pix_mercado_pago_e_aguarda_confirmacao():
         assert pedido_admin['forma_pagamento'] == 'MERCADO_PAGO'
 
 
+def test_checkout_repetido_com_mesma_chave_retorna_o_mesmo_pagamento():
+    app, nome, whatsapp = _criar_app_e_usuario()
+    app.config['MERCADO_PAGO_ACCESS_TOKEN'] = 'TEST-TOKEN'
+    chave_checkout = 'checkout-teste-123456'
+
+    with app.test_client() as client:
+        login = client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
+        assert login.get_json()['sucesso'] is True
+        with patch('app.routes.mercadopago.SDK') as mock_sdk:
+            criar_pagamento = _mock_criacao_pagamento_pix(mock_sdk)
+            primeira = client.post(
+                '/checkout-mercadopago',
+                json={'forma_pagamento': 'pix', 'frete_tipo': 'Excursão'},
+                headers={'Idempotency-Key': chave_checkout},
+            )
+            repetida = client.post(
+                '/checkout-mercadopago',
+                json={'forma_pagamento': 'pix', 'frete_tipo': 'Excursão'},
+                headers={'Idempotency-Key': chave_checkout},
+            )
+
+    assert primeira.status_code == repetida.status_code == 200
+    assert primeira.get_json() == repetida.get_json()
+    assert criar_pagamento.call_count == 1
+
+
 def test_checkout_pix_usa_url_forwarded_https_sem_public_store_url():
     app, nome, whatsapp = _criar_app_e_usuario()
     app.config.update(

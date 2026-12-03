@@ -248,6 +248,14 @@ class CarrinhoVisitante(db.Model):
     ultima_atividade_cliente_em = db.Column(db.DateTime, default=datetime.utcnow, nullable=True)
     data_atualizacao = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
+class CheckoutIdempotencia(db.Model):
+    idempotency_key = db.Column(db.String(100), primary_key=True)
+    usuario_id = db.Column(db.Integer, db.ForeignKey('usuario.id'), nullable=False, index=True)
+    pedido_id = db.Column(db.Integer, db.ForeignKey('pedido.id', ondelete='CASCADE'), nullable=False, index=True)
+    resposta_json = db.Column(db.Text, nullable=True)
+    resposta_status = db.Column(db.Integer, nullable=True)
+    criado_em = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
 class EstoqueMovimento(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     produto_id = db.Column(db.Integer, db.ForeignKey('produto.id'), nullable=False, index=True)

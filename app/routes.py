@@ -1,7 +1,7 @@
 import os
 from PIL import Image, ImageOps, UnidentifiedImageError
 from flask import Blueprint, abort, render_template, request, jsonify, redirect, url_for, session, current_app, flash, has_request_context
-from app.models import Produto, ProdutoImagem, Usuario, Pedido, CarrinhoVisitante, Admin, Visita, ImagemSite, ImportacaoEstoque, ConfiguracaoLoja, EstoqueMovimento, preco_com_acrescimo, preco_final_com_desconto, recalcular_total_pedido
+from app.models import Produto, ProdutoImagem, Usuario, Pedido, CarrinhoVisitante, CheckoutIdempotencia, Admin, Visita, ImagemSite, ImportacaoEstoque, ConfiguracaoLoja, EstoqueMovimento, preco_com_acrescimo, preco_final_com_desconto, recalcular_total_pedido
 from app import db
 from flask_login import login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -399,6 +399,26 @@ def chave_cor(cor):
     if nome.startswith('Personalizada ('):
         return str(cor).strip().casefold()
     return nome.casefold()
+
+
+def deduplicar_itens_por_variacao(itens):
+    itens_unicos = {}
+    for indice, item in enumerate(itens):
+        if not isinstance(item, dict):
+            itens_unicos[('item-invalido', indice)] = item
+            continue
+        try:
+            produto_id = int(item.get('id'))
+        except (TypeError, ValueError):
+            itens_unicos[('item-invalido', indice)] = item
+            continue
+        chave = (
+            produto_id,
+            chave_cor(item.get('cor')),
+            str(item.get('tamanho') or '').strip().casefold(),
+        )
+        itens_unicos[chave] = item
+    return list(itens_unicos.values())
 
 
 def referencia_em_uso(codigo, ignorar_id=None):
@@ -4204,6 +4224,7 @@ def api_carrinho_visitante():
     novos_itens = dados.get('carrinho', [])
     if not isinstance(novos_itens, list):
         return jsonify({"sucesso": False, "mensagem": "Os itens da sacola são inválidos."}), 400
+    novos_itens = deduplicar_itens_por_variacao(novos_itens)
     if novos_itens:
         carrinho_existente = (
             CarrinhoVisitante.query.filter_by(session_token_hash=token_hash).first()
@@ -4350,6 +4371,9 @@ def sync_carrinho():
     if not isinstance(atividade_cliente, bool):
         return jsonify({"sucesso": False, "mensagem": "A atividade informada é inválida."}), 400
     novo_carrinho = dados.get('carrinho', [])
+    if not isinstance(novo_carrinho, list):
+        return jsonify({"sucesso": False, "mensagem": "Os itens da sacola são inválidos."}), 400
+    novo_carrinho = deduplicar_itens_por_variacao(novo_carrinho)
     frete_tipo = dados.get('frete_tipo', 'Não selecionado')
     valor_frete = float(dados.get('frete', 0))
     if frete_tipo == 'Excursão':
@@ -4582,14 +4606,125 @@ def consultar_cep_entrega():
         db.session.commit()
     return jsonify({"sucesso": True, "endereco_destino": endereco})
 
+def resposta_checkout_idempotente(registro, payload, status=200):
+    if registro:
+        registro.resposta_json = json.dumps(payload, ensure_ascii=False)
+        registro.resposta_status = status
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception(
+                'Falha ao salvar a resposta idempotente do pedido %s.',
+                registro.pedido_id,
+            )
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "NÃ£o foi possÃ­vel salvar a resposta do checkout.",
+            }), 500
+    return jsonify(payload), status
+
+
+def reservar_idempotencia_checkout(idempotency_key, pedido):
+    if not idempotency_key:
+        return None, None
+    registro = CheckoutIdempotencia(
+        idempotency_key=idempotency_key,
+        usuario_id=current_user.id,
+        pedido_id=pedido.id,
+    )
+    db.session.add(registro)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        registro_existente = CheckoutIdempotencia.query.filter_by(
+            idempotency_key=idempotency_key,
+            usuario_id=current_user.id,
+        ).first()
+        if registro_existente and registro_existente.resposta_json:
+            return None, (
+                jsonify(json.loads(registro_existente.resposta_json)),
+                registro_existente.resposta_status or 200,
+            )
+        return None, (
+            jsonify({
+                "sucesso": False,
+                "mensagem": "Este checkout jÃ¡ estÃ¡ sendo processado. Aguarde e tente novamente.",
+                "checkout_em_processamento": True,
+            }),
+            409,
+        )
+    return registro, None
+
+
+def resposta_checkout_do_pedido(pedido):
+    registro = CheckoutIdempotencia.query.filter_by(
+        usuario_id=current_user.id,
+        pedido_id=pedido.id,
+    ).filter(
+        CheckoutIdempotencia.resposta_json.isnot(None),
+    ).order_by(
+        CheckoutIdempotencia.criado_em.desc(),
+    ).first()
+    if not registro:
+        return None
+    return (
+        jsonify(json.loads(registro.resposta_json)),
+        registro.resposta_status or 200,
+    )
+
+
 @main_bp.route('/checkout-mercadopago', methods=['POST'])
 @main_bp.route('/checkout-infinitepay', methods=['POST'])
 @login_required
 def checkout_pagamento():
     if not compras_ativas():
         return jsonify({"sucesso": False, "mensagem": "As compras estão temporariamente pausadas. Tente novamente mais tarde."}), 409
+    dados = request.get_json(silent=True) or {}
+    idempotency_key = request.headers.get('Idempotency-Key') or dados.get('idempotency_key')
+    if idempotency_key is not None:
+        idempotency_key = str(idempotency_key).strip()
+        if not re.fullmatch(r'[A-Za-z0-9._:-]{8,100}', idempotency_key):
+            return jsonify({"sucesso": False, "mensagem": "A chave de checkout é inválida."}), 400
+        registro_existente = CheckoutIdempotencia.query.filter_by(
+            idempotency_key=idempotency_key,
+            usuario_id=current_user.id,
+        ).first()
+        if registro_existente:
+            if registro_existente.resposta_json:
+                return (
+                    jsonify(json.loads(registro_existente.resposta_json)),
+                    registro_existente.resposta_status or 200,
+                )
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "Este checkout já está sendo processado. Aguarde e tente novamente.",
+                "checkout_em_processamento": True,
+            }), 409
     limpar_carrinhos_abandonados()
     pedido = pedido_atual_do_usuario(current_user.id)
+    if pedido and pedido.status == 'PAGAMENTO' and pedido.payment_id:
+        resposta_existente = resposta_checkout_do_pedido(pedido)
+        if resposta_existente:
+            return resposta_existente
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "Este pedido já possui um pagamento Pix em andamento. Use os dados de pagamento exibidos.",
+            "pedido_id": pedido.id,
+        }), 409
+    if pedido and pedido.status == 'ABANDONADO' and pedido.forma_pagamento == 'CARTAO_WHATSAPP':
+        resposta_existente = resposta_checkout_do_pedido(pedido)
+        if resposta_existente:
+            return resposta_existente
+        url_whatsapp = url_whatsapp_pedido_cartao(pedido)
+        if url_whatsapp:
+            return jsonify({
+                "success": True,
+                "pedido_id": pedido.id,
+                "forma_pagamento": 'cartao',
+                "url_whatsapp": url_whatsapp,
+            })
     
     if not pedido or pedido.itens == '[]': 
         return jsonify({"sucesso": False, "mensagem": "Sua reserva expirou após 45 minutos sem atividade e os itens voltaram ao estoque. Verifique sua sacola, pois algum produto pode ter esgotado."})
@@ -4608,7 +4743,6 @@ def checkout_pagamento():
             "pedido_id": pedido.id,
         }), 409
 
-    dados = request.get_json(silent=True) or {}
     metodo_pagamento = dados.get('forma_pagamento', dados.get('metodo_pagamento', 'pix'))
     if not current_user.cliente_especial and metodo_pagamento not in ('pix', 'cartao'):
         return jsonify({"sucesso": False, "mensagem": "Escolha uma forma de pagamento válida."}), 400
@@ -4667,6 +4801,12 @@ def checkout_pagamento():
         pedido.endereco = 'Retirada em Surubim'
 
     if current_user.cliente_especial:
+        registro_idempotencia, resposta_repetida = reservar_idempotencia_checkout(
+            idempotency_key,
+            pedido,
+        )
+        if resposta_repetida:
+            return resposta_repetida
         pedido.status = 'PAGO'
         pedido.forma_pagamento = 'FORA_DO_SITE'
         pedido.data_atualizacao = datetime.utcnow()
@@ -4674,7 +4814,7 @@ def checkout_pagamento():
         pedido.data_pagamento = pedido.data_atualizacao
         db.session.commit()
         session.pop('endereco_envio_selecionado', None)
-        return jsonify({
+        return resposta_checkout_idempotente(registro_idempotencia, {
             "success": True,
             "pedido_id": pedido.id,
             "forma_pagamento": 'especial',
@@ -4693,6 +4833,12 @@ def checkout_pagamento():
                     'success': False,
                     'message': 'O WhatsApp da loja não está configurado para receber pedidos.',
                 }), 503
+            registro_idempotencia, resposta_repetida = reservar_idempotencia_checkout(
+                idempotency_key,
+                pedido,
+            )
+            if resposta_repetida:
+                return resposta_repetida
             db.session.commit()
         except Exception:
             db.session.rollback()
@@ -4703,7 +4849,7 @@ def checkout_pagamento():
             }), 500
 
         session.pop('endereco_envio_selecionado', None)
-        return jsonify({
+        return resposta_checkout_idempotente(registro_idempotencia, {
             "success": True,
             "pedido_id": pedido.id,
             "forma_pagamento": 'cartao',
@@ -4762,6 +4908,12 @@ def checkout_pagamento():
                 scheme = 'https'
             notification_url = f'{scheme}://{request_host}/api/mercadopago/webhook'
 
+    registro_idempotencia, resposta_repetida = reservar_idempotencia_checkout(
+        idempotency_key,
+        pedido,
+    )
+    if resposta_repetida:
+        return resposta_repetida
     pedido.status = 'PAGAMENTO'
     pedido.forma_pagamento = 'MERCADO_PAGO'
     pedido.data_atualizacao = datetime.utcnow()
@@ -4837,7 +4989,7 @@ def checkout_pagamento():
         }), 410
 
     session.pop('endereco_envio_selecionado', None)
-    return jsonify({
+    return resposta_checkout_idempotente(registro_idempotencia, {
         "success": True,
         "sucesso": True,
         "forma_pagamento": 'pix',
