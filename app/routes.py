@@ -3643,7 +3643,31 @@ def api_admin_dashboard():
         return jsonify({"sucesso": False, "mensagem": erro_periodo}), 400
     limpar_carrinhos_abandonados()
     
-    pedidos = Pedido.query.all()
+    if inicio is not None and fim_exclusivo is not None:
+        data_pagamento_referencia = db.func.coalesce(
+            Pedido.data_pagamento,
+            Pedido.data_atualizacao,
+        )
+        pedidos_relevantes = or_(
+            Pedido.status.in_(('ABERTO', 'PAGAMENTO')),
+            and_(
+                Pedido.status.in_(STATUS_PEDIDOS_PAGOS),
+                data_pagamento_referencia >= inicio,
+                data_pagamento_referencia < fim_exclusivo,
+            ),
+            and_(
+                Pedido.status == 'ABANDONADO',
+                Pedido.data_atualizacao >= inicio,
+                Pedido.data_atualizacao < fim_exclusivo,
+            ),
+        )
+    else:
+        pedidos_relevantes = Pedido.status.in_(
+            ('ABERTO', 'PAGAMENTO', *STATUS_PEDIDOS_PAGOS, 'ABANDONADO')
+        )
+    pedidos = Pedido.query.options(
+        joinedload(Pedido.usuario),
+    ).filter(pedidos_relevantes).all()
     total_financeiro_estoque = round(sum(
         max(0, int(tamanho.get('estoque') or 0)) * float(tamanho['preco'])
         for produto in Produto.query.all()
@@ -3791,16 +3815,18 @@ def api_admin_marketing():
         filtros_abandonados.append(Pedido.data_atualizacao >= inicio)
     if fim_exclusivo:
         filtros_abandonados.append(Pedido.data_atualizacao < fim_exclusivo)
-    abandonados_db = Pedido.query.filter(*filtros_abandonados).all()
+    abandonados_db = Pedido.query.with_entities(Pedido.itens).filter(*filtros_abandonados).all()
     prod_abandonados = {}
-    for p in abandonados_db:
-        if p.itens and p.itens != '[]':
-            for item in json.loads(p.itens):
+    for (itens_pedido,) in abandonados_db:
+        if itens_pedido and itens_pedido != '[]':
+            for item in json.loads(itens_pedido):
                 nome = item['nome']
                 prod_abandonados[nome] = prod_abandonados.get(nome, 0) + item['quantidade']
     
     top_abandonados = sorted(prod_abandonados.items(), key=lambda x: x[1], reverse=True)[:5]
-    usuarios_marketing = Usuario.query.order_by(Usuario.nome.asc()).all()
+    usuarios_marketing = []
+    if request.args.get('resumo') != '1':
+        usuarios_marketing = Usuario.query.order_by(Usuario.nome.asc()).all()
     return jsonify({
         "funil": {"visitas": visitas, "iniciados": pedidos_iniciados, "pagos": pedidos_pagos},
         "conversao": taxa_conversao,

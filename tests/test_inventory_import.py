@@ -230,7 +230,8 @@ def test_api_admin_usuarios_inclui_link_para_conversa_whatsapp(monkeypatch):
     assert 'Total do pedido:' in pagina
     assert "carregarPainelUnificado(); adicionarLinhaCor('cad_color_rows');" in pagina
     assert "if (document.hidden) return;" in pagina
-    assert "else if (paginaAdminAtiva === 'relatorios') carregarGraficosRelatorios();" in pagina
+    assert "else if (pageId === 'relatorios') {" in pagina
+    assert 'carregarMarketingRelatorio();' in pagina
     assert "document.getElementById('kpi-abertos').innerText = countsDashboard.ABERTO;" in pagina
     assert "document.getElementById('kpi-pagamento').innerText = countsDashboard.PAGAMENTO;" in pagina
     assert 'Carrinhos Abertos no Período' in pagina

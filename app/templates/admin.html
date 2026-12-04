@@ -7,7 +7,7 @@
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg') }}">
     <meta name="theme-color" content="#53057f">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <style>
         :root { 
             --bg-body: #f8fafc; --bg-card: #ffffff; --text-main: #0f172a; --text-muted: #64748b; 
@@ -1276,6 +1276,7 @@
 
     <div id="batchPrintArea" aria-hidden="true" style="display: none;"></div>
 
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script>
         let abcChartInstance = null; 
         let freteChartInstance = null;
@@ -1410,7 +1411,10 @@
             fecharAdminNav();
             salvarEstadoEsteira();
             if (pageId === 'estoque' && !estoqueCarregado) carregarEstoque();
-            else if (pageId === 'relatorios') carregarGraficosRelatorios();
+            else if (pageId === 'relatorios') {
+                carregarGraficosRelatorios();
+                carregarMarketingRelatorio();
+            }
             else if (pageId === 'carrinhos-abandonados') carregarCarrinhosAbandonados();
             else if (pageId === 'dashboard' || pageId === 'pedidos') carregarPainelUnificado();
         }
@@ -1858,10 +1862,44 @@
             rolagemEsteiraRestaurada = true;
         }
 
+        function atualizarPainelMarketing(data) {
+            if (!data.top_abandonados || !data.funil) return;
+            document.getElementById('funil-visitas').innerText = data.funil.visitas;
+            document.getElementById('funil-iniciados').innerText = data.funil.iniciados;
+            document.getElementById('funil-pagos').innerText = data.funil.pagos;
+
+            const listaMkt = document.getElementById('lista-remarketing');
+            if (data.top_abandonados.length === 0) {
+                listaMkt.innerHTML = '<div style="padding: 15px; font-size: 13px; color: var(--text-muted); text-align: center;">Nenhum carrinho abandonado.</div>';
+            } else {
+                listaMkt.innerHTML = data.top_abandonados.map(item => `<div class="list-item"><div class="list-item-left"><strong>${escaparHtml(item.nome)}</strong><span>🛒 Sacola</span></div><div class="list-item-right"><span class="tag-status warning">Alvo</span><br><span style="color:#b45309; font-size: 11px;">${item.qtd}x retidos</span></div></div>`).join('');
+            }
+
+            const marketingLista = document.getElementById('marketing-lista');
+            marketingLista.innerHTML = data.usuarios.length
+                ? data.usuarios.map(usuario => `<tr><td><input type="checkbox" class="marketing-usuario" value="${usuario.id}" aria-label="Selecionar ${escaparHtml(usuario.nome)}" ${usuario.whatsapp === 'Não informado' ? 'disabled' : ''}></td><td><strong>${escaparHtml(usuario.nome)}</strong></td><td>${escaparHtml(usuario.whatsapp)}</td><td>${escaparHtml(usuario.email)}</td></tr>`).join('')
+                : '<tr><td colspan="4" style="text-align: center; color: var(--text-muted);">Nenhum usuário cadastrado.</td></tr>';
+        }
+
+        async function carregarMarketingRelatorio() {
+            try {
+                const resposta = await fetch(`/api/admin/marketing${parametrosPeriodoAdmin()}`);
+                const data = await resposta.json();
+                if (!resposta.ok || !Array.isArray(data.usuarios)) {
+                    throw new Error(data.mensagem || 'Não foi possível carregar os contatos de marketing.');
+                }
+                atualizarPainelMarketing(data);
+            } catch (erro) {
+                console.error('Não foi possível carregar os contatos de marketing.', erro);
+                document.getElementById('marketing-lista').innerHTML =
+                    '<tr><td colspan="4" style="text-align: center; color: var(--danger);">Não foi possível carregar os contatos. Tente novamente.</td></tr>';
+            }
+        }
+
         function carregarPainelUnificado() {
             const requisicaoAtual = ++requisicaoPainelUnificado;
             const periodoAtual = tipoAcessoAdmin === 'admin' ? parametrosPeriodoAdmin() : '';
-            if (tipoAcessoAdmin === 'admin') {
+            if (tipoAcessoAdmin === 'admin' && paginaAdminAtiva === 'dashboard') {
                 document.getElementById('periodo-resumo-dashboard').textContent = textoPeriodoAdmin();
                 document.getElementById('periodo-resumo-relatorios').textContent = textoPeriodoAdmin();
                 fetch(`/api/admin/dashboard${periodoAtual}`).then(res => res.json()).then(data => {
@@ -1912,24 +1950,13 @@
                 })
                 .catch(erro => console.error('Não foi possível atualizar a esteira de pedidos.', erro));
 
-            if (tipoAcessoAdmin === 'admin') {
-                fetch(`/api/admin/marketing${periodoAtual}`).then(res => res.json()).then(data => {
+            if (tipoAcessoAdmin === 'admin' && paginaAdminAtiva === 'dashboard') {
+                const parametrosResumoMarketing = `${periodoAtual}${periodoAtual ? '&' : '?'}resumo=1`;
+                fetch(`/api/admin/marketing${parametrosResumoMarketing}`).then(res => res.json()).then(data => {
                     if (requisicaoAtual !== requisicaoPainelUnificado) return;
                     if(!data.top_abandonados) return;
-                    document.getElementById('funil-visitas').innerText = data.funil.visitas;
-                    document.getElementById('funil-iniciados').innerText = data.funil.iniciados;
-                    document.getElementById('funil-pagos').innerText = data.funil.pagos;
-
-                    const listaMkt = document.getElementById('lista-remarketing');
-                    if(data.top_abandonados.length === 0) {
-                        listaMkt.innerHTML = '<div style="padding: 15px; font-size: 13px; color: var(--text-muted); text-align: center;">Nenhum carrinho abandonado.</div>';
-                    } else {
-                        listaMkt.innerHTML = data.top_abandonados.map(i => `<div class="list-item"><div class="list-item-left"><strong>${i.nome}</strong><span>🛒 Sacola</span></div><div class="list-item-right"><span class="tag-status warning">Alvo</span><br><span style="color:#b45309; font-size: 11px;">${i.qtd}x retidos</span></div></div>`).join('');
-                    }
-
-                    const marketingLista = document.getElementById('marketing-lista');
-                    marketingLista.innerHTML = data.usuarios.length ? data.usuarios.map(u => `<tr><td><input type="checkbox" class="marketing-usuario" value="${u.id}" aria-label="Selecionar ${u.nome}" ${u.whatsapp === 'Não informado' ? 'disabled' : ''}></td><td><strong>${u.nome}</strong></td><td>${u.whatsapp}</td><td>${u.email}</td></tr>`).join('') : '<tr><td colspan="4" style="text-align: center; color: var(--text-muted);">Nenhum usuário cadastrado.</td></tr>';
-                });
+                    atualizarPainelMarketing(data);
+                }).catch(erro => console.error('Não foi possível atualizar o resumo de marketing.', erro));
             }
         }
 
