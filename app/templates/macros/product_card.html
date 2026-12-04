@@ -1,0 +1,74 @@
+{% macro render_product_card(p) %}
+    {% set caminho_capa_galeria = imagem_variacao(p.imagem_url, 'gallery') if p.imagem_url else '' %}
+    {% set caminho_capa_thumb = imagem_variacao(p.imagem_url, 'thumb') if p.imagem_url else '' %}
+    {% set capa_disponivel = p.imagem_url and imagem_disponivel(p.imagem_url) %}
+    {% set imagens_produto = namespace(itens=[]) %}
+    {% for imagem in p.imagens %}
+        {% set caminho_galeria = imagem_variacao(imagem.imagem_url, 'gallery') %}
+        {% set caminho_thumb = imagem_variacao(imagem.imagem_url, 'thumb') %}
+        {% if imagem_disponivel(imagem.imagem_url) %}
+            {% set imagens_produto.itens = imagens_produto.itens + [imagem] %}
+        {% endif %}
+    {% endfor %}
+    {% set imagem_principal_original = p.imagem_url if capa_disponivel else (imagens_produto.itens[0].imagem_url if imagens_produto.itens else '') %}
+    {% set caminho_principal_galeria = imagem_variacao(imagem_principal_original, 'gallery') if imagem_principal_original else '' %}
+    {% set caminho_principal = caminho_principal_galeria if imagem_disponivel(caminho_principal_galeria) else imagem_principal_original %}
+    {% set imagem_para_carrinho = p.imagem_url if capa_disponivel else (imagens_produto.itens[0].imagem_url if imagens_produto.itens else '') %}
+    {% set total_imagens = imagens_produto.itens|length + (1 if capa_disponivel else 0) %}
+    <article class="product-card">
+        <div class="product-img-wrapper product-gallery">
+            {% if p.desconto_ativo and p.preco_minimo_original > 0 and p.preco_minimo < p.preco_minimo_original %}
+            {% set percentual_desconto = ((p.preco_minimo_original - p.preco_minimo) / p.preco_minimo_original * 100)|round|int %}
+            <span class="promotion-discount-badge" aria-label="Desconto de {{ percentual_desconto }} por cento">-{{ percentual_desconto }}%</span>
+            {% endif %}
+            {% if caminho_principal %}
+            <button type="button" class="product-image-zoom" onclick="ampliarImagemProduto(this)" aria-label="Ampliar foto de {{ p.nome }}">
+                <img class="product-main-image" src="{{ url_for('static', filename=caminho_principal) }}" alt="{{ p.nome }}" loading="lazy" decoding="async">
+            </button>
+            {% else %}
+            <div class="product-image-placeholder" role="img" aria-label="{{ p.nome }} sem foto cadastrada"><span>Foto não cadastrada</span></div>
+            {% endif %}
+            {% if total_imagens > 1 %}
+            <button type="button" class="gallery-arrow gallery-arrow-prev" aria-label="Imagem anterior" onpointerenter="precarregarImagemGaleria(this, -1)" onclick="navegarGaleria(this, -1)">‹</button>
+            <button type="button" class="gallery-arrow gallery-arrow-next" aria-label="Próxima imagem" onpointerenter="precarregarImagemGaleria(this, 1)" onclick="navegarGaleria(this, 1)">›</button>
+            <span class="gallery-counter" aria-live="polite">1 / {{ total_imagens }}</span>
+            <div class="product-thumbnails" role="tablist" aria-label="Fotos de {{ p.nome }}">
+                {% if capa_disponivel %}
+                <button type="button" class="product-thumbnail active" role="tab" aria-selected="true" aria-label="Foto 1 de {{ p.nome }}" data-gallery-src="{{ url_for('static', filename=caminho_capa_galeria if imagem_disponivel(caminho_capa_galeria) else p.imagem_url) }}" onfocus="carregarMiniaturaGaleria(this)" onpointerenter="precarregarImagemGaleria(this)" onclick="trocarImagemProduto(this, this.dataset.gallerySrc)">
+                    <img src="{{ url_for('static', filename=caminho_capa_thumb if imagem_disponivel(caminho_capa_thumb) else p.imagem_url) }}" alt="Capa de {{ p.nome }}" loading="lazy" decoding="async">
+                </button>
+                {% endif %}
+                {% for imagem in imagens_produto.itens %}
+                {% set caminho_galeria = imagem_variacao(imagem.imagem_url, 'gallery') %}
+                {% set caminho_thumb = imagem_variacao(imagem.imagem_url, 'thumb') %}
+                {% set indice_foto = loop.index + (1 if capa_disponivel else 0) %}
+                <button type="button" class="product-thumbnail{% if not capa_disponivel and loop.first %} active{% endif %}" role="tab" aria-selected="{{ 'true' if not capa_disponivel and loop.first else 'false' }}" aria-label="Foto {{ indice_foto + 1 }} de {{ p.nome }}" data-gallery-src="{{ url_for('static', filename=caminho_galeria if imagem_disponivel(caminho_galeria) else imagem.imagem_url) }}" onfocus="carregarMiniaturaGaleria(this)" onpointerenter="precarregarImagemGaleria(this)" onclick="trocarImagemProduto(this, this.dataset.gallerySrc)">
+                    <img data-src="{{ url_for('static', filename=caminho_thumb if imagem_disponivel(caminho_thumb) else imagem.imagem_url) }}" alt="" loading="lazy" decoding="async">
+                </button>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+        <div class="product-info">
+            {% if p.em_promocao %}<span class="promotion-badge">PROMOÇÃO</span>{% endif %}
+            <div class="product-brand">LEYLY FITNESS</div>
+            <h3 class="product-name">{{ p.nome }} <span style="font-size: 11px; color: #666; font-weight: 700; letter-spacing: 0.06em;">REF {{ p.codigo or '—' }}</span></h3>
+            {% if p.cores_config %}{% set cores_produto = p.cores_config %}<div class="product-colors" role="img" aria-label="{{ cores_produto|length }} cores disponíveis">{% for cor in cores_produto[:5] %}<span class="product-color-swatch" title="{{ nome_cor(cor) }}" aria-hidden="true"><span class="product-color-dot" style="--swatch-color: {{ cor_hex(cor) }}"></span></span>{% endfor %}{% if cores_produto|length > 5 %}<span class="product-color-overflow" aria-hidden="true">+{{ cores_produto|length - 5 }}</span>{% endif %}</div>{% endif %}
+            {% if p.preco_minimo > 0 %}
+            {% if p.desconto_ativo %}
+            <div class="product-price product-price-discount">
+                <span class="product-price-original">De R$ {{ "%.2f"|format(p.preco_minimo_original) | replace('.', ',') }}</span>
+                <span class="product-price-current">A partir de R$ {{ "%.2f"|format(p.preco_minimo) | replace('.', ',') }}</span>
+                <span class="product-price-wholesale">(Atacado)</span>
+                <span class="discount-price-badge">{% if p.desconto_tipo == 'percentual' %}-{{ "%.2f"|format(p.desconto_valor) | replace('.', ',') }}%{% else %}- R$ {{ "%.2f"|format(p.desconto_valor) | replace('.', ',') }}{% endif %}</span>
+            </div>
+            {% else %}
+            <div class="product-price">A partir de R$ {{ "%.2f"|format(p.preco_minimo) | replace('.', ',') }} <span style="font-size: 10px; color: #777; font-weight: 400;">(Atacado)</span></div>
+            {% endif %}
+            {% else %}
+            <div class="product-price product-price-pending">Preço pendente no estoque</div>
+            {% endif %}
+            <button class="btn-add-minimal" onclick='abrirModalGrade({{ p.id }}, {{ p.nome|tojson }}, {{ variantes_com_cor_hex(variantes_para_venda(p))|tojson }}, {{ (url_for("static", filename=imagem_para_carrinho) if imagem_para_carrinho else "")|tojson }}, {{ (p.codigo or "")|tojson }})' {% if not compras_ativas %}disabled aria-label="Compras temporariamente pausadas"{% endif %}>{{ 'Escolher tamanhos' if compras_ativas else 'Compras pausadas' }}</button>
+        </div>
+    </article>
+{% endmacro %}

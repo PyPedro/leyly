@@ -128,6 +128,13 @@ function ampliarImagemProduto(botao) {
     dialogo.showModal();
 }
 
+function carregarMiniaturaGaleria(botao) {
+    const imagem = botao?.querySelector('img[data-src]');
+    if (!imagem) return;
+    imagem.src = imagem.dataset.src;
+    delete imagem.dataset.src;
+}
+
 function salvarObservacaoPedido() {
     const status = document.getElementById('observacaoPedidoStatus');
     observacaoPedido = document.getElementById('observacaoPedido')?.value || '';
@@ -219,6 +226,7 @@ function trocarImagemProduto(botao, imagemUrl) {
     const galeria = botao.closest('.product-gallery');
     const imagemPrincipal = galeria ? galeria.querySelector('.product-main-image') : null;
     if (!imagemPrincipal) return;
+    carregarMiniaturaGaleria(botao);
     const requisicao = Number(galeria.dataset.imageRequest || 0) + 1;
     galeria.dataset.imageRequest = requisicao;
     const imagemPreparada = new Image();
@@ -248,7 +256,9 @@ function precarregarImagemGaleria(botao, direcao = 0) {
         const atual = miniaturas.findIndex(miniatura => miniatura.classList.contains('active'));
         alvo = miniaturas[(atual + direcao + miniaturas.length) % miniaturas.length];
     }
-    if (!alvo || alvo.dataset.preloaded) return;
+    if (!alvo) return;
+    carregarMiniaturaGaleria(alvo);
+    if (alvo.dataset.preloaded) return;
     alvo.dataset.preloaded = 'true';
     const imagem = new Image();
     imagem.src = alvo.dataset.gallerySrc;
@@ -263,6 +273,74 @@ function navegarGaleria(botao, direcao) {
     const miniatura = miniaturas[proximo];
     trocarImagemProduto(miniatura, miniatura.dataset.gallerySrc);
     miniatura.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+}
+
+async function carregarMaisProdutos(botao) {
+    if (!botao || botao.disabled) return;
+    const grade = document.getElementById('productsGrid');
+    const esqueletos = document.getElementById('productLoadSkeleton');
+    const status = document.getElementById('productLoadStatus');
+    if (!grade) return;
+
+    botao.disabled = true;
+    botao.setAttribute('aria-busy', 'true');
+    if (esqueletos) esqueletos.hidden = false;
+    if (status) status.textContent = 'Carregando mais produtos.';
+
+    try {
+        const parametros = new URLSearchParams({
+            page: botao.dataset.nextPage || '1',
+            categoria: botao.dataset.category || '',
+            promocoes: botao.dataset.promotions || '0',
+        });
+        const resposta = await fetch(`/api/vitrine/produtos?${parametros}`);
+        const dados = await resposta.json();
+        if (!resposta.ok || typeof dados.html !== 'string') {
+            throw new Error(dados.mensagem || 'Não foi possível carregar mais produtos.');
+        }
+
+        grade.insertAdjacentHTML('beforeend', dados.html);
+        if (dados.has_next && dados.next_page) {
+            botao.dataset.nextPage = String(dados.next_page);
+            if (status) status.textContent = 'Mais produtos carregados.';
+        } else {
+            botao.hidden = true;
+            if (status) status.textContent = 'Todos os produtos foram carregados.';
+        }
+    } catch (erro) {
+        console.error('Falha ao carregar mais produtos:', erro);
+        if (status) status.textContent = erro.message || 'Não foi possível carregar mais produtos.';
+    } finally {
+        if (esqueletos) esqueletos.hidden = true;
+        botao.removeAttribute('aria-busy');
+        botao.disabled = false;
+    }
+}
+
+function inicializarBannersSecundarios() {
+    const banners = Array.from(document.querySelectorAll('[data-background-image]'));
+    if (!banners.length) return;
+
+    const carregar = banner => {
+        const imagem = banner.dataset.backgroundImage;
+        if (!imagem) return;
+        banner.style.backgroundImage = `url("${imagem.replace(/["\\]/g, '\\$&')}")`;
+        delete banner.dataset.backgroundImage;
+    };
+
+    if (!('IntersectionObserver' in window)) {
+        banners.forEach(carregar);
+        return;
+    }
+
+    const observador = new IntersectionObserver((entradas, observer) => {
+        entradas.forEach(entrada => {
+            if (!entrada.isIntersecting) return;
+            carregar(entrada.target);
+            observer.unobserve(entrada.target);
+        });
+    }, { rootMargin: '200px 0px' });
+    banners.forEach(banner => observador.observe(banner));
 }
 
 // ==========================================
@@ -1830,9 +1908,15 @@ function inicializarCarrosselPromocoes() {
     viewport.addEventListener('touchstart', () => {
         pausaAte = Math.max(pausaAte, performance.now() + 1600);
     }, { passive: true });
-    window.addEventListener('resize', () => requestAnimationFrame(configurarLoop), { passive: true });
+    window.addEventListener('resize', () => requestAnimationFrame(() => {
+        configurarLoop();
+        agendarAnimacao();
+    }), { passive: true });
 
+    let frameId = null;
+    let viewportVisivel = false;
     const animar = agora => {
+        frameId = null;
         if (
             ultimoFrame
             && larguraLoop
@@ -1846,9 +1930,38 @@ function inicializarCarrosselPromocoes() {
             definirDeslocamento(deslocamento + delta * 0.018);
         }
         ultimoFrame = agora;
-        requestAnimationFrame(animar);
+        agendarAnimacao();
     };
-    requestAnimationFrame(animar);
+    const agendarAnimacao = () => {
+        if (frameId !== null || !viewportVisivel || !larguraLoop || document.hidden) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        frameId = requestAnimationFrame(animar);
+    };
+    const atualizarVisibilidade = visivel => {
+        viewportVisivel = visivel;
+        if (!visivel && frameId !== null) {
+            cancelAnimationFrame(frameId);
+            frameId = null;
+        } else {
+            agendarAnimacao();
+        }
+    };
+    if ('IntersectionObserver' in window) {
+        const observadorVisibilidade = new IntersectionObserver(entradas => {
+            atualizarVisibilidade(entradas.some(entrada => entrada.isIntersecting));
+        }, { rootMargin: '100px 0px' });
+        observadorVisibilidade.observe(viewport);
+    } else {
+        atualizarVisibilidade(true);
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden && frameId !== null) {
+            cancelAnimationFrame(frameId);
+            frameId = null;
+        } else {
+            agendarAnimacao();
+        }
+    });
 }
 
 function inicializarCarrosselBanner() {
@@ -2036,6 +2149,9 @@ if (botaoEntendiAviso) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    const botaoCarregarMais = document.getElementById('loadMoreProducts');
+    botaoCarregarMais?.addEventListener('click', () => carregarMaisProdutos(botaoCarregarMais));
+    inicializarBannersSecundarios();
     document.querySelectorAll('#identificacaoWhatsapp, #loginWhatsapp, #cadWhatsapp')
         .forEach(campo => campo.addEventListener('input', aplicarMascaraTelefone));
     carrinhoLocalDisponivel = carregarCarrinhoLocal();

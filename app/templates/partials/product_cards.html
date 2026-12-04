@@ -1,0 +1,2 @@
+{% from 'macros/product_card.html' import render_product_card with context %}
+{% for produto in produtos %}{{ render_product_card(produto) }}{% endfor %}

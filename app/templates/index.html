@@ -100,7 +100,7 @@
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
     <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet"></noscript>
     
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=44">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=46">
 </head>
 <body>
 
@@ -242,14 +242,14 @@
                 <span class="gallery-counter" aria-live="polite">1 / {{ total_imagens }}</span>
                 <div class="product-thumbnails" role="tablist" aria-label="Fotos de {{ p.nome }}">
                     {% if capa_disponivel %}
-                    <button type="button" class="product-thumbnail active" role="tab" aria-selected="true" aria-label="Foto 1 de {{ p.nome }}" data-gallery-src="{{ url_for('static', filename=caminho_capa_galeria if imagem_disponivel(caminho_capa_galeria) else p.imagem_url) }}" onpointerenter="precarregarImagemGaleria(this)" onclick="trocarImagemProduto(this, this.dataset.gallerySrc)">
+                    <button type="button" class="product-thumbnail active" role="tab" aria-selected="true" aria-label="Foto 1 de {{ p.nome }}" data-gallery-src="{{ url_for('static', filename=caminho_capa_galeria if imagem_disponivel(caminho_capa_galeria) else p.imagem_url) }}" onfocus="carregarMiniaturaGaleria(this)" onpointerenter="precarregarImagemGaleria(this)" onclick="trocarImagemProduto(this, this.dataset.gallerySrc)">
                         <img src="{{ url_for('static', filename=caminho_capa_thumb if imagem_disponivel(caminho_capa_thumb) else p.imagem_url) }}" alt="Capa de {{ p.nome }}" loading="lazy" decoding="async">
                     </button>
                     {% endif %}
                     {% for imagem in imagens_produto.itens %}
                     {% set indice_foto = loop.index + (1 if capa_disponivel else 0) %}
-                    <button type="button" class="product-thumbnail{% if not capa_disponivel and loop.first %} active{% endif %}" role="tab" aria-selected="{{ 'true' if not capa_disponivel and loop.first else 'false' }}" aria-label="Foto {{ indice_foto + 1 }} de {{ p.nome }}" data-gallery-src="{{ url_for('static', filename=caminho_galeria if imagem_disponivel(caminho_galeria) else imagem.imagem_url) }}" onpointerenter="precarregarImagemGaleria(this)" onclick="trocarImagemProduto(this, this.dataset.gallerySrc)">
-                        <img src="{{ url_for('static', filename=caminho_thumb if imagem_disponivel(caminho_thumb) else imagem.imagem_url) }}" alt="Foto {{ loop.index }} de {{ p.nome }}" loading="lazy" decoding="async">
+                    <button type="button" class="product-thumbnail{% if not capa_disponivel and loop.first %} active{% endif %}" role="tab" aria-selected="{{ 'true' if not capa_disponivel and loop.first else 'false' }}" aria-label="Foto {{ indice_foto + 1 }} de {{ p.nome }}" data-gallery-src="{{ url_for('static', filename=caminho_galeria if imagem_disponivel(caminho_galeria) else imagem.imagem_url) }}" onfocus="carregarMiniaturaGaleria(this)" onpointerenter="precarregarImagemGaleria(this)" onclick="trocarImagemProduto(this, this.dataset.gallerySrc)">
+                        <img data-src="{{ url_for('static', filename=caminho_thumb if imagem_disponivel(caminho_thumb) else imagem.imagem_url) }}" alt="" loading="lazy" decoding="async">
                     </button>
                     {% endfor %}
                 </div>
@@ -348,13 +348,25 @@
         {% endif %}
 
         {% if produtos.items %}
-        <div class="products-grid">
+        <div class="products-grid" id="productsGrid">
             {% for p in produtos.items %}
             {{ render_product_card(p) }}
             {% endfor %}
         </div>
         {% elif ver_todas_promocoes %}
         <p class="promotion-grid-empty" role="status">Não há produtos em promoção no momento.</p>
+        {% endif %}
+
+        {% if produtos.has_next %}
+        <div class="load-more-products">
+            <button type="button" id="loadMoreProducts" data-next-page="{{ produtos.next_num }}" data-category="{{ categoria_atual }}" data-promotions="{{ '1' if ver_todas_promocoes else '0' }}">Carregar mais produtos</button>
+            <div id="productLoadSkeleton" class="product-skeleton-grid" aria-hidden="true" hidden>
+                {% for _ in range(4) %}
+                <div class="product-skeleton-card"><span class="product-skeleton-image"></span><span class="product-skeleton-line"></span><span class="product-skeleton-line short"></span></div>
+                {% endfor %}
+            </div>
+            <p id="productLoadStatus" class="visually-hidden" role="status" aria-live="polite"></p>
+        </div>
         {% endif %}
 
         <!-- Componente de Paginação -->
@@ -387,13 +399,13 @@
 
     <!-- Banners Secundários -->
     <section id="promocao" class="split-banners">
-        <div class="split-item"{% if imagem_disponivel(imagens_site.banner_macaquinho) %} style="background-image: url('{{ url_for('static', filename=imagens_site.banner_macaquinho) }}');"{% endif %}>
+        <div class="split-item"{% if imagem_disponivel(imagens_site.banner_macaquinho) %} data-background-image="{{ url_for('static', filename=imagens_site.banner_macaquinho) }}"{% endif %}>
             <div class="split-content">
                 <h3>CAMPEÕES DE VENDA</h3>
                 <p>MACAQUINHOS COM ALTO GIRO E SAÍDA RÁPIDA NO SEU ESTOQUE.</p>
             </div>
         </div>
-        <div class="split-item"{% if imagem_disponivel(imagens_site.banner_lounge) %} style="background-image: url('{{ url_for('static', filename=imagens_site.banner_lounge) }}');"{% endif %}>
+        <div class="split-item"{% if imagem_disponivel(imagens_site.banner_lounge) %} data-background-image="{{ url_for('static', filename=imagens_site.banner_lounge) }}"{% endif %}>
             <div class="split-content">
                 <h3>LINHA CASUAL PREMIUM</h3>
                 <p>DIVERSIFIQUE SUA VITRINE COM NOSSA NOVA COLEÇÃO.</p>
@@ -651,6 +663,6 @@
         const comprasAtivas = {{ 'true' if compras_ativas else 'false' }};
     </script>
     {% if config.get('ONESIGNAL_APP_ID') %}<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>{% endif %}
-    <script src="{{ url_for('static', filename='script.js') }}?v=46" defer></script>
+    <script src="{{ url_for('static', filename='script.js') }}?v=48" defer></script>
 </body>
 </html>

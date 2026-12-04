@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 from flask import Flask
-from PIL import Image
-from sqlalchemy import text
+from PIL import Image, ImageSequence
+from sqlalchemy import event, text
 from sqlalchemy.exc import IntegrityError
 from werkzeug.datastructures import FileStorage
 
@@ -37,6 +37,52 @@ def test_homepage_precarrega_apenas_o_primeiro_banner(tmp_path, monkeypatch):
     html = resposta.get_data(as_text=True)
     assert 'rel="preload" as="image" href="/static/img/banner_hero1.hero.webp" fetchpriority="high"' in html
     assert '<div class="hero-slide" data-hero-image="/static/img/banner_macaquinho.jpeg" aria-hidden="true"></div>' in html
+
+
+def test_health_nao_consulta_o_banco(monkeypatch):
+    monkeypatch.setenv('DATABASE_URL', 'sqlite://')
+    app = create_app()
+    with app.app_context():
+        engine = db.engine
+
+    def falhar_se_consultar_banco(*args, **kwargs):
+        raise AssertionError('A rota /health não deve executar consultas SQL.')
+
+    event.listen(engine, 'before_cursor_execute', falhar_se_consultar_banco)
+    try:
+        resposta = app.test_client().get('/health')
+    finally:
+        event.remove(engine, 'before_cursor_execute', falhar_se_consultar_banco)
+
+    assert resposta.status_code == 200
+    assert resposta.get_json() == {'status': 'ok'}
+
+
+def test_api_vitrine_carrega_catalogo_em_paginas(monkeypatch):
+    monkeypatch.setenv('DATABASE_URL', 'sqlite://')
+    app = create_app()
+    with app.app_context():
+        db.session.add_all([
+            Produto(
+                codigo=f'PAG-{indice:02}',
+                nome=f'Produto paginado {indice:02}',
+                preco=100,
+                etiqueta='TESTE',
+                imagem_url='',
+            )
+            for indice in range(17)
+        ])
+        db.session.commit()
+
+    with app.test_client() as client:
+        primeira_pagina = client.get('/api/vitrine/produtos?page=1').get_json()
+        segunda_pagina = client.get('/api/vitrine/produtos?page=2').get_json()
+
+    assert primeira_pagina['has_next'] is True
+    assert primeira_pagina['next_page'] == 2
+    assert primeira_pagina['html'].count('class="product-card"') == 16
+    assert segunda_pagina['has_next'] is False
+    assert segunda_pagina['html'].count('class="product-card"') == 1
 
 
 def test_migracao_frete_estimado_preserva_pedidos_existentes(tmp_path, monkeypatch):
@@ -441,7 +487,7 @@ def test_upload_banner_grava_imagem_e_variantes_na_pasta_configurada(monkeypatch
     app.config['TESTING'] = True
     app.config['UPLOAD_FOLDER'] = str(tmp_path / 'uploads')
     conteudo_imagem = BytesIO()
-    Image.new('RGB', (12, 12), 'red').save(conteudo_imagem, format='PNG')
+    Image.new('RGB', (1200, 600), 'red').save(conteudo_imagem, format='PNG')
     conteudo_imagem.seek(0)
 
     with app.test_client() as client:
@@ -459,8 +505,48 @@ def test_upload_banner_grava_imagem_e_variantes_na_pasta_configurada(monkeypatch
         assert imagem_site.imagem_url == dados['imagem_url']
     caminho_imagem = tmp_path / dados['imagem_url']
     assert caminho_imagem.is_file()
+    assert caminho_imagem.suffix == '.webp'
+    with Image.open(caminho_imagem) as imagem:
+        assert imagem.format == 'WEBP'
+        assert imagem.size == (1080, 540)
     assert caminho_imagem.with_name(f'{caminho_imagem.stem}.gallery.webp').is_file()
     assert caminho_imagem.with_name(f'{caminho_imagem.stem}.thumb.webp').is_file()
+
+
+def test_upload_gif_animado_redimensiona_sem_perder_animacao(monkeypatch, tmp_path):
+    monkeypatch.setenv('DATABASE_URL', 'sqlite://')
+    app = create_app()
+    app.config['TESTING'] = True
+    app.config['UPLOAD_FOLDER'] = str(tmp_path / 'uploads')
+    frames = [
+        Image.new('RGB', (1200, 60), cor)
+        for cor in ('red', 'blue')
+    ]
+    conteudo_imagem = BytesIO()
+    frames[0].save(
+        conteudo_imagem,
+        format='GIF',
+        save_all=True,
+        append_images=frames[1:],
+        duration=[120, 250],
+        loop=1,
+    )
+    conteudo_imagem.seek(0)
+
+    with app.test_client() as client:
+        with client.session_transaction() as sess:
+            sess['admin_logado'] = True
+        client.get('/api/admin/imagens-site')
+        resposta = client.post('/api/admin/imagens-site/banner_hero', data={
+            'imagem': (conteudo_imagem, 'banner.gif', 'image/gif'),
+        })
+
+    assert resposta.get_json()['sucesso'] is True
+    caminho_imagem = tmp_path / resposta.get_json()['imagem_url']
+    with Image.open(caminho_imagem) as imagem:
+        assert imagem.size == (1080, 54)
+        assert imagem.n_frames == 2
+        assert [frame.info['duration'] for frame in ImageSequence.Iterator(imagem)] == [120, 250]
 
 
 def test_inventario_soma_cores_repetidas_e_preserva_tamanho_especial():

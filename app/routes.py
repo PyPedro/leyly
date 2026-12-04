@@ -1,5 +1,5 @@
 import os
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 from flask import Blueprint, abort, render_template, request, jsonify, redirect, url_for, session, current_app, flash, has_request_context
 from app.models import Produto, ProdutoImagem, Usuario, Pedido, CarrinhoVisitante, CheckoutIdempotencia, Admin, Visita, ImagemSite, ImportacaoEstoque, ConfiguracaoLoja, EstoqueMovimento, preco_com_acrescimo, preco_final_com_desconto, recalcular_total_pedido
 from app import db
@@ -279,6 +279,9 @@ CATEGORIAS_PRODUTO = {
     'vestido-fitness': 'Vestido Fitness',
 }
 EXTENSOES_IMAGEM = {'.jpg', '.jpeg', '.png', '.webp', '.gif'}
+LIMITE_LARGURA_IMAGEM_UPLOAD = 1080
+ITENS_POR_PAGINA_VITRINE = 16
+LIMITE_DESTAQUES_PROMOCAO = 8
 
 CORES_HEX = {
     'açaí': '#59213c', 'amarelo manteiga': '#f2df9b', 'azul': '#2456a6', 'azul bebê': '#a8d6ee',
@@ -545,8 +548,8 @@ def salvar_imagens_produto(produto, arquivos):
         nome_unico = f'{datetime.utcnow().strftime("%Y%m%d%H%M%S%f")}_{filename}'
         save_path = os.path.join(current_app.config['UPLOAD_FOLDER'], nome_unico)
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
-        salvar_imagem_otimizada(arquivo, save_path, os.path.splitext(filename)[1].lower())
-        caminho = f'uploads/{nome_unico}'
+        save_path = salvar_imagem_otimizada(arquivo, save_path, os.path.splitext(filename)[1].lower())
+        caminho = f'uploads/{os.path.basename(save_path)}'
         if not produto.imagem_url or produto.imagem_url == 'img/default.jpg':
             produto.imagem_url = caminho
         else:
@@ -566,8 +569,8 @@ def salvar_arquivo_imagem(arquivo):
     nome_unico = f'{datetime.utcnow().strftime("%Y%m%d%H%M%S%f")}_{filename}'
     save_path = os.path.join(current_app.config['UPLOAD_FOLDER'], nome_unico)
     os.makedirs(os.path.dirname(save_path), exist_ok=True)
-    salvar_imagem_otimizada(arquivo, save_path, extensao)
-    return f'uploads/{nome_unico}'
+    save_path = salvar_imagem_otimizada(arquivo, save_path, extensao)
+    return f'uploads/{os.path.basename(save_path)}'
 
 
 def validar_arquivos_imagem(arquivos):
@@ -590,19 +593,52 @@ def validar_arquivos_imagem(arquivos):
 
 def salvar_imagem_otimizada(arquivo, save_path, extensao):
     if extensao == '.gif':
-        arquivo.save(save_path)
-        return
+        with Image.open(arquivo.stream) as imagem:
+            informacoes = imagem.info.copy()
+            quadros = []
+            duracoes = []
+            for quadro in ImageSequence.Iterator(imagem):
+                quadro = ImageOps.exif_transpose(quadro.copy())
+                if quadro.width > LIMITE_LARGURA_IMAGEM_UPLOAD:
+                    altura = max(1, round(quadro.height * LIMITE_LARGURA_IMAGEM_UPLOAD / quadro.width))
+                    quadro = quadro.resize(
+                        (LIMITE_LARGURA_IMAGEM_UPLOAD, altura),
+                        Image.Resampling.LANCZOS,
+                    )
+                quadros.append(quadro)
+                duracoes.append(quadro.info.get('duration', informacoes.get('duration', 100)))
+            quadros[0].save(
+                save_path,
+                'GIF',
+                save_all=len(quadros) > 1,
+                append_images=quadros[1:],
+                duration=duracoes if len(quadros) > 1 else duracoes[0],
+                loop=informacoes.get('loop', 0),
+                optimize=True,
+                disposal=2,
+            )
+        return save_path
 
     with Image.open(arquivo.stream) as imagem:
         imagem = ImageOps.exif_transpose(imagem)
-        if extensao in {'.jpg', '.jpeg'}:
-            imagem.convert('RGB').save(save_path, 'JPEG', quality=88, optimize=True, progressive=True)
-        elif extensao == '.png':
-            imagem.save(save_path, 'PNG', optimize=True)
+        if imagem.width > LIMITE_LARGURA_IMAGEM_UPLOAD:
+            altura = max(1, round(imagem.height * LIMITE_LARGURA_IMAGEM_UPLOAD / imagem.width))
+            imagem = imagem.resize(
+                (LIMITE_LARGURA_IMAGEM_UPLOAD, altura),
+                Image.Resampling.LANCZOS,
+            )
+        if extensao == '.png':
+            save_path = f'{os.path.splitext(save_path)[0]}.webp'
+            modo = 'RGBA' if 'A' in imagem.getbands() or 'transparency' in imagem.info else 'RGB'
+            imagem.convert(modo).save(save_path, 'WEBP', quality=82, method=6)
+        elif extensao in {'.jpg', '.jpeg'}:
+            imagem.convert('RGB').save(save_path, 'JPEG', quality=82, optimize=True, progressive=True)
         elif extensao == '.webp':
-            imagem.save(save_path, 'WEBP', quality=88, method=6)
+            modo = 'RGBA' if 'A' in imagem.getbands() or 'transparency' in imagem.info else 'RGB'
+            imagem.convert(modo).save(save_path, 'WEBP', quality=82, method=6)
 
     gerar_variantes_imagem(save_path)
+    return save_path
 
 def gerar_variantes_imagem(caminho):
     with Image.open(caminho) as origem:
@@ -1115,6 +1151,115 @@ def ler_precos_formulario(form, prefixo=''):
 # ==========================================
 # ROTAS DA LOJA E AUTENTICAÇÃO
 # ==========================================
+@main_bp.route('/health')
+def health():
+    return jsonify({"status": "ok"})
+
+
+def categorias_aceitas_vitrine(categoria):
+    return {
+        'conjuntos': {'conjunto-calca-top-estampado', 'conjunto-calca-top-liso', 'short-top', 'short-saia'},
+        'leggings': {'calca'},
+        'casacos': {'blusas-casacos'},
+        'tops': {'top'},
+    }.get(categoria, {categoria})
+
+
+def filtro_produtos_em_promocao():
+    return or_(
+        Produto.promocao.is_(True),
+        and_(
+            Produto.desconto_tipo.in_({'percentual', 'valor'}),
+            Produto.desconto_valor > 0,
+        ),
+    )
+
+
+def consulta_catalogo(categoria=None, promocoes=None):
+    consulta = Produto.query.filter(Produto.ativo.is_(True))
+    if promocoes is True:
+        consulta = consulta.filter(filtro_produtos_em_promocao())
+    elif promocoes is False:
+        consulta = consulta.filter(and_(
+            or_(Produto.promocao.is_(False), Produto.promocao.is_(None)),
+            or_(
+                Produto.desconto_tipo.is_(None),
+                ~Produto.desconto_tipo.in_({'percentual', 'valor'}),
+                Produto.desconto_valor.is_(None),
+                Produto.desconto_valor <= 0,
+            ),
+        ))
+
+    if categoria:
+        categorias_aceitas = categorias_aceitas_vitrine(categoria)
+        categorias_conhecidas = tuple(CATEGORIAS_PRODUTO)
+        consulta = consulta.filter(or_(
+            Produto.categoria.in_(categorias_aceitas),
+            Produto.categoria.is_(None),
+            ~Produto.categoria.in_(categorias_conhecidas),
+        ))
+    return consulta.order_by(Produto.promocao.desc(), Produto.nome.asc(), Produto.id.asc())
+
+
+def carregar_produtos_vitrine(ids):
+    if not ids:
+        return []
+    produtos = Produto.query.options(
+        selectinload(Produto.imagens),
+    ).filter(Produto.id.in_(ids)).all()
+    por_id = {produto.id: produto for produto in produtos}
+    return [por_id[produto_id] for produto_id in ids if produto_id in por_id]
+
+
+def paginar_catalogo(consulta, pagina, categoria=None, por_pagina=ITENS_POR_PAGINA_VITRINE):
+    pagina = max(1, pagina)
+    if not categoria:
+        paginacao = consulta.options(
+            selectinload(Produto.imagens),
+        ).paginate(page=pagina, per_page=por_pagina, error_out=False)
+        if paginacao.pages and pagina > paginacao.pages:
+            return consulta.options(
+                selectinload(Produto.imagens),
+            ).paginate(page=paginacao.pages, per_page=por_pagina, error_out=False)
+        return paginacao
+
+    categorias_aceitas = categorias_aceitas_vitrine(categoria)
+    produtos_filtrados = [
+        produto for produto in consulta.all()
+        if categoria_para_exibicao(produto) in categorias_aceitas
+    ]
+    total_paginas = max(1, (len(produtos_filtrados) + por_pagina - 1) // por_pagina)
+    pagina = min(pagina, total_paginas)
+    inicio = (pagina - 1) * por_pagina
+    produtos_pagina = carregar_produtos_vitrine(
+        [produto.id for produto in produtos_filtrados[inicio:inicio + por_pagina]],
+    )
+    return type('PaginaProdutos', (), {
+        'items': produtos_pagina,
+        'page': pagina,
+        'has_prev': pagina > 1,
+        'has_next': pagina < total_paginas,
+        'prev_num': pagina - 1,
+        'next_num': pagina + 1,
+        'iter_pages': lambda *args, **kwargs: range(1, total_paginas + 1),
+    })()
+
+
+def produtos_destaque_vitrine(categoria=None):
+    consulta = consulta_catalogo(categoria, promocoes=True)
+    if categoria:
+        categorias_aceitas = categorias_aceitas_vitrine(categoria)
+        produtos = [
+            produto for produto in consulta.all()
+            if categoria_para_exibicao(produto) in categorias_aceitas
+        ][:LIMITE_DESTAQUES_PROMOCAO]
+        return carregar_produtos_vitrine([produto.id for produto in produtos])
+    ids = [
+        produto.id for produto in consulta.limit(LIMITE_DESTAQUES_PROMOCAO).all()
+    ]
+    return carregar_produtos_vitrine(ids)
+
+
 @main_bp.route('/')
 def index():
     limpar_carrinhos_abandonados()
@@ -1139,48 +1284,19 @@ def index():
 
     categoria = request.args.get('categoria', '').strip().casefold()
     ver_todas_promocoes = request.args.get('promocoes') == '1'
-    produtos = Produto.query.options(selectinload(Produto.imagens)).filter_by(ativo=True).order_by(Produto.promocao.desc(), Produto.nome.asc()).all()
-    if ver_todas_promocoes:
-        produtos = [produto for produto in produtos if produto.em_promocao]
-    elif categoria:
-        categorias_legadas = {
-            'conjuntos': {'conjunto-calca-top-estampado', 'conjunto-calca-top-liso', 'short-top', 'short-saia'},
-            'leggings': {'calca'},
-            'casacos': {'blusas-casacos'},
-            'tops': {'top'},
-        }
-        categorias_aceitas = categorias_legadas.get(categoria, {categoria})
-        produtos = [produto for produto in produtos if categoria_para_exibicao(produto) in categorias_aceitas]
-
-    produtos_ordenados = produtos
-    produtos_destaque = [] if ver_todas_promocoes else [
-        produto for produto in produtos_ordenados if produto.em_promocao
-    ]
-    produtos_comuns = produtos_ordenados if ver_todas_promocoes else [
-        produto for produto in produtos_ordenados if not produto.em_promocao
-    ]
-
-    page = request.args.get('page', 1, type=int)
-    per_page = 16
-    total_paginas = max(1, (len(produtos_comuns) + per_page - 1) // per_page)
-    if page < 1:
-        page = 1
-    if page > total_paginas:
-        page = total_paginas
-    inicio = (page - 1) * per_page
-    fim = inicio + per_page
-    produtos_paginados = produtos_comuns[inicio:fim]
+    consulta_produtos = consulta_catalogo(
+        categoria,
+        promocoes=True if ver_todas_promocoes else False,
+    )
+    produtos_paginados = paginar_catalogo(
+        consulta_produtos,
+        request.args.get('page', 1, type=int),
+        categoria=categoria,
+    )
+    produtos_destaque = [] if ver_todas_promocoes else produtos_destaque_vitrine(categoria)
 
     return render_template('index.html', 
-                           produtos=type('PaginaProdutos', (), {
-                               'items': produtos_paginados,
-                               'page': page,
-                               'has_prev': page > 1,
-                               'has_next': page < total_paginas,
-                               'prev_num': page - 1,
-                               'next_num': page + 1,
-                               'iter_pages': lambda *args, **kwargs: range(1, total_paginas + 1),
-                           })(),
+                           produtos=produtos_paginados,
                            produtos_destaque=produtos_destaque,
                            ver_todas_promocoes=ver_todas_promocoes,
                            imagens_site=imagens_site,
@@ -1230,6 +1346,30 @@ def api_buscar_produtos():
         }
         for produto in produtos
     ])
+
+
+@main_bp.route('/api/vitrine/produtos')
+def api_vitrine_produtos():
+    categoria = request.args.get('categoria', '').strip().casefold()
+    ver_todas_promocoes = request.args.get('promocoes') == '1'
+    produtos = paginar_catalogo(
+        consulta_catalogo(
+            categoria,
+            promocoes=True if ver_todas_promocoes else False,
+        ),
+        request.args.get('page', 1, type=int),
+        categoria=categoria,
+    )
+    return jsonify({
+        'html': render_template(
+            'partials/product_cards.html',
+            produtos=produtos.items,
+            compras_ativas=compras_ativas(),
+        ),
+        'has_next': produtos.has_next,
+        'next_page': produtos.next_num if produtos.has_next else None,
+    })
+
 
 @main_bp.route('/api/cadastro', methods=['POST'])
 def api_cadastro():

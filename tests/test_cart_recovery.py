@@ -352,7 +352,7 @@ def test_sacola_visitante_salva_identificacao_e_exibe_whatsapp_no_painel(recover
     assert sincronizacao.status_code == 200
     assert pagina.status_code == 200
     html_pagina = pagina.get_data(as_text=True)
-    assert 'script.js?v=46' in html_pagina
+    assert 'script.js?v=48' in html_pagina
     assert 'identificacaoModal' in html_pagina
     assert 'identificacaoClienteInicial' in html_pagina
     assert 'Maria Cliente' in html_pagina
