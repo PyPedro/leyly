@@ -1786,24 +1786,24 @@ body {
     justify-content: space-between;
     gap: 14px;
     margin: 0 -22px;
-    padding: 12px 22px 16px;
-    border-top: 1px solid var(--border-color);
-    background: rgba(255, 255, 255, .98);
+    padding: 12px 22px max(12px, env(safe-area-inset-bottom));
+    border-top: 1px solid #e5e7eb;
+    background: #fff;
 }
 
 .grade-selection-summary {
-    color: var(--text-main);
+    color: #111827;
     font-size: 13px;
     font-weight: 800;
     white-space: nowrap;
 }
 
 .grade-modal-button {
-    min-height: 44px;
+    min-height: 48px;
     padding: 12px 16px;
     border: 0;
     border-radius: 12px;
-    background: linear-gradient(135deg, #171715, #3d3a35);
+    background: #5B147A;
     color: #fff;
     font-size: 12px;
     font-weight: 800;
@@ -1815,13 +1815,14 @@ body {
 }
 
 .grade-modal-button:disabled {
-    background: #d4d4d8;
-    color: #71717a;
+    background: #9ca3af;
+    color: #1f2937;
     cursor: not-allowed;
+    opacity: 1;
 }
 
-.grade-modal-button:hover {
-    background: var(--brand-purple-dark);
+.grade-modal-button:hover:not(:disabled) {
+    background: #4a1064;
 }
 
 .variant-builder { margin-top: 18px !important; }
@@ -2659,7 +2660,7 @@ body.has-open-store-sheet {
 
     .grade-modal-footer {
         margin-inline: -16px;
-        padding: 10px 16px calc(12px + env(safe-area-inset-bottom));
+        padding: 10px 16px max(12px, env(safe-area-inset-bottom));
     }
 
     .grade-modal-button {
