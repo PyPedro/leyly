@@ -1366,6 +1366,17 @@ def api_vitrine_produtos():
             produtos=produtos.items,
             compras_ativas=compras_ativas(),
         ),
+        'pagination_html': render_template(
+            'partials/product_pagination.html',
+            produtos=produtos,
+            categoria_atual=categoria,
+            ver_todas_promocoes=ver_todas_promocoes,
+        ),
+        'empty_message': (
+            'Não há produtos em promoção no momento.'
+            if ver_todas_promocoes
+            else 'Não há produtos nesta categoria.'
+        ),
         'has_next': produtos.has_next,
         'next_page': produtos.next_num if produtos.has_next else None,
     })
@@ -4557,18 +4568,43 @@ def sync_carrinho():
             pedido_id_solicitado = int(pedido_id_solicitado)
         except (TypeError, ValueError):
             return jsonify({"sucesso": False, "mensagem": "O identificador do pedido é inválido."}), 400
-        pedido = db.session.get(Pedido, pedido_id_solicitado)
-        if not pedido or pedido.usuario_id != current_user.id:
+        pedido = Pedido.query.filter_by(
+            id=pedido_id_solicitado,
+            usuario_id=current_user.id,
+        ).with_for_update().first()
+        if not pedido:
             return jsonify({"sucesso": False, "mensagem": "O pedido informado não foi encontrado."}), 404
-        if pedido.status not in {'ABERTO', 'PAGAMENTO', 'ABANDONADO'}:
-            pedido = None
+        if pedido.status not in {'ABERTO', 'ABANDONADO'}:
+            if pedido.status == 'CANCELADO' and novo_carrinho:
+                pedido = None
+            else:
+                return jsonify({
+                    "sucesso": False,
+                    "mensagem": "Este pedido já foi finalizado e não pode mais ser alterado pela sacola.",
+                }), 409
     else:
-        pedido = pedido_atual_do_usuario(current_user.id)
+        pedido = (
+            Pedido.query.filter_by(usuario_id=current_user.id)
+            .order_by(Pedido.data_atualizacao.desc(), Pedido.id.desc())
+            .with_for_update()
+            .first()
+        )
+        if pedido and pedido.status not in {'ABERTO', 'PAGAMENTO', 'ABANDONADO'}:
+            pedido = None
 
     pedido_expirado = bool(pedido and (
         pedido.status == 'ABANDONADO'
         or pedido_prazo_pagamento_expirado(pedido)
     ))
+
+    if pedido and pedido.status == 'PAGAMENTO':
+        if not novo_carrinho:
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "O pedido já possui um pagamento em andamento e não pode ser esvaziado pela sacola.",
+            }), 409
+        if not pedido_expirado:
+            pedido = None
 
     if pedido and pedido.status in {'ABERTO', 'PAGAMENTO'} and pedido.itens != '[]':
         itens_antigos = json.loads(pedido.itens)

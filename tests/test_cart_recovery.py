@@ -203,6 +203,66 @@ def test_sync_substitui_quantidade_e_deduplica_variacoes(recovery_app):
         assert tamanho['estoque'] == 7
 
 
+def test_sync_nao_altera_pedido_com_pix_e_abre_pedido_separado(recovery_app):
+    app, (_, usuario_id, produto_id) = recovery_app
+    with app.app_context():
+        usuario = db.session.get(Usuario, usuario_id)
+        nome = usuario.nome
+        whatsapp = usuario.whatsapp
+
+    item = {
+        'id': produto_id,
+        'nome': 'Produto de recuperação',
+        'tamanho': 'P',
+        'cor': 'Preto',
+        'quantidade': 1,
+    }
+    with app.test_client() as client:
+        client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
+        primeira_sync = client.post('/api/carrinho/sync', json={
+            'frete_tipo': 'Retirada em Surubim',
+            'carrinho': [item],
+        })
+        assert primeira_sync.status_code == 200
+        pedido_id = primeira_sync.get_json()['pedido_id']
+
+        with app.app_context():
+            pedido = db.session.get(Pedido, pedido_id)
+            pedido.status = 'PAGAMENTO'
+            pedido.forma_pagamento = 'MERCADO_PAGO'
+            pedido.payment_id = '123456'
+            db.session.commit()
+            itens_originais = pedido.itens
+            valor_original = pedido.valor_total
+
+        sync_vazio = client.post('/api/carrinho/sync', json={'carrinho': []})
+        sync_pedido_finalizado = client.post('/api/carrinho/sync', json={
+            'pedido_id': pedido_id,
+            'carrinho': [item],
+        })
+        sync_novo_pedido = client.post('/api/carrinho/sync', json={
+            'frete_tipo': 'Retirada em Surubim',
+            'carrinho': [item],
+        })
+
+    assert sync_vazio.status_code == 409
+    assert sync_pedido_finalizado.status_code == 409
+    assert sync_novo_pedido.status_code == 200
+    novo_pedido_id = sync_novo_pedido.get_json()['pedido_id']
+    assert novo_pedido_id != pedido_id
+    with app.app_context():
+        pedido_pix = db.session.get(Pedido, pedido_id)
+        novo_pedido = db.session.get(Pedido, novo_pedido_id)
+        produto = db.session.get(Produto, produto_id)
+        assert pedido_pix.status == 'PAGAMENTO'
+        assert pedido_pix.itens == itens_originais
+        assert pedido_pix.valor_total == valor_original
+        assert novo_pedido.status == 'ABERTO'
+        assert json.loads(novo_pedido.itens)[0]['quantidade'] == 1
+        tamanho = json.loads(produto.variantes)[0]['tamanhos'][0]
+        assert tamanho['estoque'] == 8
+
+
 def test_sacola_visitante_deduplica_variacoes_sem_somar_quantidades(recovery_app):
     app, (_, _, produto_id) = recovery_app
     with app.test_client() as client:
@@ -352,9 +412,13 @@ def test_sacola_visitante_salva_identificacao_e_exibe_whatsapp_no_painel(recover
     assert sincronizacao.status_code == 200
     assert pagina.status_code == 200
     html_pagina = pagina.get_data(as_text=True)
-    assert 'script.js?v=48' in html_pagina
+    assert 'script.js?v=54' in html_pagina
     assert 'identificacaoModal' in html_pagina
     assert 'identificacaoClienteInicial' in html_pagina
+    assert 'id="pixOrderTitle"' in html_pagina
+    assert 'id="pixQrCodeImage"' in html_pagina
+    assert 'id="pixCopyPasteCode"' in html_pagina
+    assert 'id="pixNewOrderButton"' in html_pagina
     assert 'Maria Cliente' in html_pagina
     assert '81999999999' in html_pagina
     assert sincronizacao.get_json()['nome_cliente'] == 'Maria Cliente'

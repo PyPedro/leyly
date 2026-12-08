@@ -100,7 +100,7 @@
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
     <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet"></noscript>
     
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=46">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=49">
 </head>
 <body>
 
@@ -281,43 +281,46 @@
 
     <nav class="category-palette" aria-label="Categorias de produtos">
         <div class="category-palette-row">
-            <a href="{{ url_for('main.index', categoria='acessorios') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index') }}#loja" class="category-palette-item{% if not categoria_atual and not ver_todas_promocoes %} active{% endif %}"{% if not categoria_atual and not ver_todas_promocoes %} aria-current="page"{% endif %}>
+                <span>TODOS</span>
+            </a>
+            <a href="{{ url_for('main.index', categoria='acessorios') }}#loja" class="category-palette-item{% if categoria_atual == 'acessorios' %} active{% endif %}"{% if categoria_atual == 'acessorios' %} aria-current="page"{% endif %}>
                 <span>ACESSÓRIOS</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='blusas-casacos') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='blusas-casacos') }}#loja" class="category-palette-item{% if categoria_atual == 'blusas-casacos' %} active{% endif %}"{% if categoria_atual == 'blusas-casacos' %} aria-current="page"{% endif %}>
                 <span>BLUSAS/CASACOS</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='calca') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='calca') }}#loja" class="category-palette-item{% if categoria_atual == 'calca' %} active{% endif %}"{% if categoria_atual == 'calca' %} aria-current="page"{% endif %}>
                 <span>CALÇA</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='conjunto-calca-top-estampado') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='conjunto-calca-top-estampado') }}#loja" class="category-palette-item{% if categoria_atual == 'conjunto-calca-top-estampado' %} active{% endif %}"{% if categoria_atual == 'conjunto-calca-top-estampado' %} aria-current="page"{% endif %}>
                 <span>CONJUNTO CALÇA E TOP ESTAMPADO</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='conjunto-calca-top-liso') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='conjunto-calca-top-liso') }}#loja" class="category-palette-item{% if categoria_atual == 'conjunto-calca-top-liso' %} active{% endif %}"{% if categoria_atual == 'conjunto-calca-top-liso' %} aria-current="page"{% endif %}>
                 <span>CONJUNTO CALÇA E TOP LISO</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='short-top') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='short-top') }}#loja" class="category-palette-item{% if categoria_atual == 'short-top' %} active{% endif %}"{% if categoria_atual == 'short-top' %} aria-current="page"{% endif %}>
                 <span>SHORT E TOP</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='linha-premium') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='linha-premium') }}#loja" class="category-palette-item{% if categoria_atual == 'linha-premium' %} active{% endif %}"{% if categoria_atual == 'linha-premium' %} aria-current="page"{% endif %}>
                 <span>LINHA PREMIUM</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='macacao') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='macacao') }}#loja" class="category-palette-item{% if categoria_atual == 'macacao' %} active{% endif %}"{% if categoria_atual == 'macacao' %} aria-current="page"{% endif %}>
                 <span>MACACÃO</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='macaquinho') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='macaquinho') }}#loja" class="category-palette-item{% if categoria_atual == 'macaquinho' %} active{% endif %}"{% if categoria_atual == 'macaquinho' %} aria-current="page"{% endif %}>
                 <span>MACAQUINHO</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='short') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='short') }}#loja" class="category-palette-item{% if categoria_atual == 'short' %} active{% endif %}"{% if categoria_atual == 'short' %} aria-current="page"{% endif %}>
                 <span>SHORT</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='short-saia') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='short-saia') }}#loja" class="category-palette-item{% if categoria_atual == 'short-saia' %} active{% endif %}"{% if categoria_atual == 'short-saia' %} aria-current="page"{% endif %}>
                 <span>SHORT/SAIA</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='top') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='top') }}#loja" class="category-palette-item{% if categoria_atual == 'top' %} active{% endif %}"{% if categoria_atual == 'top' %} aria-current="page"{% endif %}>
                 <span>TOP</span>
             </a>
-            <a href="{{ url_for('main.index', categoria='vestido-fitness') }}#loja" class="category-palette-item">
+            <a href="{{ url_for('main.index', categoria='vestido-fitness') }}#loja" class="category-palette-item{% if categoria_atual == 'vestido-fitness' %} active{% endif %}"{% if categoria_atual == 'vestido-fitness' %} aria-current="page"{% endif %}>
                 <span>VESTIDO FITNESS</span>
             </a>
         </div>
@@ -347,19 +350,15 @@
         </section>
         {% endif %}
 
-        {% if produtos.items %}
         <div class="products-grid" id="productsGrid">
             {% for p in produtos.items %}
             {{ render_product_card(p) }}
             {% endfor %}
         </div>
-        {% elif ver_todas_promocoes %}
-        <p class="promotion-grid-empty" role="status">Não há produtos em promoção no momento.</p>
-        {% endif %}
+        <p id="catalogEmptyState" class="promotion-grid-empty" role="status"{% if produtos.items %} hidden{% endif %}>{% if ver_todas_promocoes %}Não há produtos em promoção no momento.{% else %}Não há produtos nesta categoria.{% endif %}</p>
 
-        {% if produtos.has_next %}
         <div class="load-more-products">
-            <button type="button" id="loadMoreProducts" data-next-page="{{ produtos.next_num }}" data-category="{{ categoria_atual }}" data-promotions="{{ '1' if ver_todas_promocoes else '0' }}">Carregar mais produtos</button>
+            <button type="button" id="loadMoreProducts" data-next-page="{{ produtos.next_num if produtos.has_next else '' }}" data-category="{{ categoria_atual }}" data-promotions="{{ '1' if ver_todas_promocoes else '0' }}"{% if not produtos.has_next %} hidden{% endif %}>Carregar mais produtos</button>
             <div id="productLoadSkeleton" class="product-skeleton-grid" aria-hidden="true" hidden>
                 {% for _ in range(4) %}
                 <div class="product-skeleton-card"><span class="product-skeleton-image"></span><span class="product-skeleton-line"></span><span class="product-skeleton-line short"></span></div>
@@ -367,34 +366,9 @@
             </div>
             <p id="productLoadStatus" class="visually-hidden" role="status" aria-live="polite"></p>
         </div>
-        {% endif %}
 
         <!-- Componente de Paginação -->
-        <div class="pagination">
-            {% if produtos.has_prev %}
-                <a href="{{ url_for('main.index', page=produtos.prev_num, categoria=categoria_atual or None, promocoes=1 if ver_todas_promocoes else None) }}#loja" class="page-link">Anterior</a>
-            {% else %}
-                <span class="page-link disabled">Anterior</span>
-            {% endif %}
-
-            {% for page_num in produtos.iter_pages(left_edge=1, right_edge=1, left_current=2, right_current=2) %}
-                {% if page_num %}
-                    {% if page_num == produtos.page %}
-                        <span class="page-link active">{{ page_num }}</span>
-                    {% else %}
-                        <a href="{{ url_for('main.index', page=page_num, categoria=categoria_atual or None, promocoes=1 if ver_todas_promocoes else None) }}#loja" class="page-link">{{ page_num }}</a>
-                    {% endif %}
-                {% else %}
-                    <span class="page-link ellipsis">...</span>
-                {% endif %}
-            {% endfor %}
-
-            {% if produtos.has_next %}
-                <a href="{{ url_for('main.index', page=produtos.next_num, categoria=categoria_atual or None, promocoes=1 if ver_todas_promocoes else None) }}#loja" class="page-link">Próxima</a>
-            {% else %}
-                <span class="page-link disabled">Próxima</span>
-            {% endif %}
-        </div>
+        <div id="catalogPagination" class="pagination">{% include 'partials/product_pagination.html' %}</div>
     </section>
 
     <!-- Banners Secundários -->
@@ -449,18 +423,48 @@
     <div id="cartOverlay" class="cart-overlay" onclick="toggleCarrinho()"></div>
     <div id="cartDrawer" class="cart-drawer">
         <div class="cart-header">
-            <h3>Seu Pedido (Atacado)</h3>
+            <h3 id="cartDrawerTitle">Seu Pedido (Atacado)</h3>
             <button type="button" onclick="toggleCarrinho()" aria-label="Fechar pedido">✕</button>
         </div>
         <div id="cartItems" class="cart-items is-empty">
-            <div class="empty-cart">
-                <span class="empty-cart-icon" aria-hidden="true">+</span>
-                <strong>Seu pedido ainda está vazio</strong>
-                <p>Escolha os produtos e monte sua grade de atacado.</p>
-                <a class="empty-cart-link" href="#loja" onclick="toggleCarrinho()">Ver produtos</a>
+            <div id="cartProductItems">
+                <div class="empty-cart">
+                    <span class="empty-cart-icon" aria-hidden="true">+</span>
+                    <strong>Seu pedido ainda está vazio</strong>
+                    <p>Escolha os produtos e monte sua grade de atacado.</p>
+                    <a class="empty-cart-link" href="#loja" onclick="toggleCarrinho()">Ver produtos</a>
+                </div>
+            </div>
+            <div id="pix-section" class="pix-payment-view hidden" hidden>
+                <section id="pixPaymentPanel" class="pix-payment-panel hidden" hidden aria-labelledby="pixOrderTitle">
+                    <h4 id="pixOrderTitle">Pedido Pix gerado com sucesso!</h4>
+                    <p id="pixOrderSummary" class="pix-order-summary"></p>
+                    <p id="pixPaymentStatus" role="status" aria-live="polite">Aguardando confirmação do pagamento pelo Mercado Pago.</p>
+                    <p>Escaneie o QR Code ou copie o código PIX abaixo.</p>
+                    <img id="pixQrCodeImage" class="pix-qr-code" alt="QR Code para pagamento via PIX">
+                    <label for="pixCopyPasteCode">PIX Copia e Cola</label>
+                    <textarea id="pixCopyPasteCode" rows="4" readonly></textarea>
+                    <button id="copyPixCodeButton" class="pix-copy-button" type="button">Copiar código PIX</button>
+                    <span id="pixCopyStatus" class="pix-copy-status" role="status" aria-live="polite"></span>
+                </section>
+                <p id="pixExpiredStatus" class="pix-expired-status" role="status" aria-live="polite" hidden></p>
+                <section id="pixConfirmationPanel" class="pix-confirmation-panel hidden" hidden aria-labelledby="pixConfirmationTitle">
+                    <h4 id="pixConfirmationTitle">Pagamento confirmado!</h4>
+                    <p id="pixConfirmationOrder"></p>
+                    <ul id="pixConfirmationItems" class="pix-confirmation-items"></ul>
+                    <div class="pix-confirmation-values">
+                        <p><span>Subtotal</span><strong id="pixConfirmationSubtotal"></strong></p>
+                        <p id="pixConfirmationFreightRow"><span id="pixConfirmationFreightLabel">Frete</span><strong id="pixConfirmationFreight"></strong></p>
+                        <p id="pixConfirmationDiscountRow" hidden><span>Desconto</span><strong id="pixConfirmationDiscount"></strong></p>
+                        <p><span>Forma de pagamento</span><strong id="pixConfirmationPayment"></strong></p>
+                        <p class="pix-confirmation-total"><span>Total pago</span><strong id="pixConfirmationTotal"></strong></p>
+                    </div>
+                    <a id="pixConfirmationWhatsapp" class="pix-confirmation-whatsapp" href="#" target="_blank" rel="noopener noreferrer" hidden>Enviar resumo do pedido no WhatsApp</a>
+                </section>
+                <button id="pixNewOrderButton" class="pix-new-order-button" type="button" hidden>Fazer novo pedido</button>
             </div>
         </div>
-        <div class="cart-footer">
+        <div id="cartFooter" class="cart-footer">
             <button type="button" class="cart-continue-button" onclick="fecharCarrinho()">Continuar Comprando</button>
             {% if usuario_logado and config.get('ONESIGNAL_APP_ID') %}
             <button id="ativarNotificacoesCarrinho" class="btn-checkout" type="button" disabled style="margin: 0 0 12px; background: #475569;">Ativar lembretes da sacola</button>
@@ -513,33 +517,6 @@
             <div id="avisoPagamentoCartao" class="payment-notice hidden" hidden role="status" aria-live="polite">
                 Para pagamentos no cartão, você será redirecionado(a) para a nossa vendedora no WhatsApp para finalizar a transação com segurança.
             </div>
-            <div id="pix-section" class="hidden" hidden>
-                <section id="pixPaymentPanel" class="pix-payment-panel hidden" aria-labelledby="pixPaymentTitle">
-                    <h4 id="pixPaymentTitle">Pague com PIX</h4>
-                    <p id="pixPaymentStatus" role="status" aria-live="polite">Aguardando confirmação do pagamento pelo Mercado Pago.</p>
-                    <p>Escaneie o QR Code ou copie o código PIX abaixo.</p>
-                    <img id="pixQrCodeImage" class="pix-qr-code" alt="QR Code para pagamento via PIX">
-                    <label for="pixCopyPasteCode">PIX Copia e Cola</label>
-                    <textarea id="pixCopyPasteCode" rows="4" readonly></textarea>
-                    <button id="copyPixCodeButton" class="pix-copy-button" type="button">Copiar código PIX</button>
-                    <span id="pixCopyStatus" class="pix-copy-status" role="status" aria-live="polite"></span>
-                </section>
-                <p id="pixExpiredStatus" class="pix-expired-status" role="status" aria-live="polite" hidden></p>
-                <section id="pixConfirmationPanel" class="pix-confirmation-panel hidden" hidden aria-labelledby="pixConfirmationTitle">
-                    <h4 id="pixConfirmationTitle">Pagamento confirmado!</h4>
-                    <p id="pixConfirmationOrder"></p>
-                    <ul id="pixConfirmationItems" class="pix-confirmation-items"></ul>
-                    <div class="pix-confirmation-values">
-                        <p><span>Subtotal</span><strong id="pixConfirmationSubtotal"></strong></p>
-                        <p id="pixConfirmationFreightRow"><span id="pixConfirmationFreightLabel">Frete</span><strong id="pixConfirmationFreight"></strong></p>
-                        <p id="pixConfirmationDiscountRow" hidden><span>Desconto</span><strong id="pixConfirmationDiscount"></strong></p>
-                        <p><span>Forma de pagamento</span><strong id="pixConfirmationPayment"></strong></p>
-                        <p class="pix-confirmation-total"><span>Total pago</span><strong id="pixConfirmationTotal"></strong></p>
-                    </div>
-                    <a id="pixConfirmationWhatsapp" class="pix-confirmation-whatsapp" href="#" target="_blank" rel="noopener noreferrer" hidden>Enviar resumo do pedido no WhatsApp</a>
-                </section>
-            </div>
-
             <p id="checkoutBlocker" class="checkout-blocker" role="status" aria-live="polite" hidden></p>
             <button type="button" id="checkoutButton" class="btn-checkout" aria-describedby="checkoutBlocker" disabled>{{ 'Finalizar Pedido' if compras_ativas else 'Compras pausadas' }}</button>
         </div>
@@ -608,7 +585,7 @@
         <div style="background: #fff; padding: 20px 25px; border-radius: 12px; max-width: 600px; width: 90%; box-shadow: 0 15px 35px rgba(83, 5, 127, 0.15); position: relative; animation: fadeIn 0.2s ease;">
             <button onclick="fecharBuscaModal()" style="position: absolute; top: 22px; right: 20px; background: none; border: none; font-size: 16px; cursor: pointer; color: #888;">✕</button>
             <h3 style="font-size: 14px; font-weight: 800; color: var(--brand-purple); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 1px;">Encontrar Produto</h3>
-            <input type="text" id="searchInput" onkeyup="filtrarProdutos()" placeholder="Ex: Macaquinho, Legging, Suplex..." style="width: 100%; padding: 12px 15px; border: 2px solid var(--border-color); border-radius: 8px; font-size: 14px; outline: none; transition: border-color 0.2s;">
+            <input type="text" id="searchInput" onkeyup="filtrarProdutos()" placeholder="Ex: Macaquinho, Legging, Suplex..." style="width: 100%; padding: 12px 15px; border: 2px solid var(--border-color); border-radius: 8px; font-size: 16px; outline: none; transition: border-color 0.2s;">
             <div id="searchFeedback" role="status" aria-live="polite" style="font-size: 11px; color: #666; margin-top: 10px;">Digite ao menos 2 caracteres para buscar no catálogo.</div>
             <div id="searchResults" class="search-results" role="list" aria-label="Resultados da busca"></div>
         </div>
@@ -647,12 +624,13 @@
     </a>
     {% endif %}
 
-    <button id="floatingCartButton" class="floating-cart-button fixed bottom-4 right-4 z-[9999]" type="button" onclick="tentarAbrirCarrinho()" aria-label="Abrir pedido">
+    <button id="floatingCartButton" class="floating-cart-button fixed bottom-4 right-4 z-[9999]" type="button" onclick="tentarAbrirCarrinho()" aria-label="Abrir pedido" hidden>
         <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle>
             <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
         </svg>
-        <span>Pedido</span>
+        <span id="floatingCartSummary" class="floating-cart-summary"></span>
+        <span class="floating-cart-cta">Ver Pedido</span>
         <span id="cartCountMobile" class="floating-cart-count" aria-live="polite">0</span>
     </button>
 
@@ -663,6 +641,6 @@
         const comprasAtivas = {{ 'true' if compras_ativas else 'false' }};
     </script>
     {% if config.get('ONESIGNAL_APP_ID') %}<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>{% endif %}
-    <script src="{{ url_for('static', filename='script.js') }}?v=48" defer></script>
+    <script src="{{ url_for('static', filename='script.js') }}?v=55" defer></script>
 </body>
 </html>

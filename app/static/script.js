@@ -20,6 +20,10 @@ let isSubmitting = false;
 let checkoutConcluido = false;
 let checkoutIdempotencyKey = null;
 let sincronizacaoCarrinhoPendente = Promise.resolve();
+let temporizadorSincronizacaoCarrinho = null;
+let versaoCarrinhoLocal = 0;
+let requisicaoCatalogoId = 0;
+const ATRASO_SINCRONIZACAO_CARRINHO = 350;
 const DDDS_BRASIL = new Set([
     '11', '12', '13', '14', '15', '16', '17', '18', '19',
     '21', '22', '24', '27', '28',
@@ -317,6 +321,70 @@ async function carregarMaisProdutos(botao) {
     }
 }
 
+async function carregarPaginaCatalogo(url, atualizarHistorico = true) {
+    const grade = document.getElementById('productsGrid');
+    const paginacao = document.getElementById('catalogPagination');
+    const botaoCarregarMais = document.getElementById('loadMoreProducts');
+    const estadoVazio = document.getElementById('catalogEmptyState');
+    const secaoLoja = document.getElementById('loja');
+    if (!grade || !paginacao || !botaoCarregarMais) return;
+
+    const destino = new URL(url, window.location.href);
+    const parametrosDestino = new URLSearchParams(destino.search);
+    const categoria = parametrosDestino.get('categoria') || '';
+    const promocoes = parametrosDestino.get('promocoes') === '1' ? '1' : '0';
+    const pagina = parametrosDestino.get('page') || '1';
+    const requisicaoId = ++requisicaoCatalogoId;
+    const status = document.getElementById('productLoadStatus');
+    grade.setAttribute('aria-busy', 'true');
+    grade.classList.add('is-loading');
+    if (status) status.textContent = 'Atualizando produtos.';
+
+    try {
+        const parametros = new URLSearchParams({ page: pagina, categoria, promocoes });
+        const resposta = await fetch(`/api/vitrine/produtos?${parametros}`);
+        const dados = await resposta.json();
+        if (!resposta.ok || typeof dados.html !== 'string' || typeof dados.pagination_html !== 'string') {
+            throw new Error(dados.mensagem || 'Não foi possível atualizar o catálogo.');
+        }
+        if (requisicaoId !== requisicaoCatalogoId) return;
+
+        grade.innerHTML = dados.html;
+        grade.classList.remove('is-loading');
+        grade.removeAttribute('aria-busy');
+        if (estadoVazio) {
+            estadoVazio.textContent = dados.empty_message || 'Não há produtos nesta categoria.';
+            estadoVazio.hidden = Boolean(dados.html.trim());
+        }
+        paginacao.innerHTML = dados.pagination_html;
+        botaoCarregarMais.dataset.category = categoria;
+        botaoCarregarMais.dataset.promotions = promocoes;
+        botaoCarregarMais.dataset.nextPage = dados.next_page ? String(dados.next_page) : '';
+        botaoCarregarMais.hidden = !dados.has_next;
+        botaoCarregarMais.disabled = false;
+        botaoCarregarMais.removeAttribute('aria-busy');
+
+        document.querySelectorAll('.category-palette-item').forEach(item => {
+            const itemCategoria = new URL(item.href, window.location.href).searchParams.get('categoria') || '';
+            const ativo = itemCategoria === categoria && promocoes !== '1';
+            item.classList.toggle('active', ativo);
+            if (ativo) item.setAttribute('aria-current', 'page');
+            else item.removeAttribute('aria-current');
+        });
+        if (atualizarHistorico) {
+            window.history.pushState({}, '', destino);
+            secaoLoja?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        if (status) status.textContent = 'Catálogo atualizado.';
+    } catch (erro) {
+        if (requisicaoId !== requisicaoCatalogoId) return;
+        grade.classList.remove('is-loading');
+        grade.removeAttribute('aria-busy');
+        if (status) status.textContent = erro.message || 'Não foi possível atualizar o catálogo.';
+        mostrarAviso(erro.message || 'Não foi possível atualizar o catálogo.', 'Catálogo indisponível');
+    }
+}
+
 function inicializarBannersSecundarios() {
     const banners = Array.from(document.querySelectorAll('[data-background-image]'));
     if (!banners.length) return;
@@ -491,15 +559,28 @@ function toggleCarrinho() {
     if (drawer && overlay) {
         drawer.classList.toggle('open');
         overlay.classList.toggle('open');
+        atualizarBloqueioScroll();
     }
 }
 
 function fecharCarrinho() {
     document.getElementById('cartDrawer')?.classList.remove('open');
     document.getElementById('cartOverlay')?.classList.remove('open');
+    atualizarBloqueioScroll();
+}
+
+function atualizarBloqueioScroll() {
+    const drawerAberto = document.getElementById('cartDrawer')?.classList.contains('open');
+    const modalGradeAberto = document.getElementById('gradeModal')?.style.display === 'flex';
+    const buscaAberta = document.getElementById('searchModal')?.style.display === 'flex';
+    document.body.classList.toggle('has-open-store-sheet', Boolean(drawerAberto || modalGradeAberto || buscaAberta));
 }
 
 function abrirModalGrade(id, nome, variantes, imagem, referencia = '') {
+    if (checkoutConcluido) {
+        mostrarAviso('Você já tem um pagamento Pix em andamento. Clique em “Fazer novo pedido” para iniciar outra compra.', 'Pagamento em andamento');
+        return;
+    }
     if (!carrinhoInicializado) {
         mostrarAviso('Aguarde a recuperação da sua sacola antes de escolher produtos.', 'Carregando pedido');
         return;
@@ -553,6 +634,7 @@ function abrirModalGrade(id, nome, variantes, imagem, referencia = '') {
     atualizarResumoGrade();
 
     document.getElementById('gradeModal').style.display = 'flex';
+    atualizarBloqueioScroll();
 }
 
 function selecionarCorProduto(indice) {
@@ -636,6 +718,7 @@ function atualizarResumoGrade() {
 
 function fecharModalGrade() {
     document.getElementById('gradeModal').style.display = 'none';
+    atualizarBloqueioScroll();
 }
 
 function criarItensSelecionadosDaGrade(itensSelecionados) {
@@ -668,6 +751,10 @@ function mesclarItensDaGrade(carrinhoAtual, novosItens) {
 }
 
 function adicionarItensDaGrade(novosItens) {
+    if (checkoutConcluido) {
+        mostrarAviso('Finalize o pagamento atual ou clique em “Fazer novo pedido” antes de adicionar produtos.', 'Pagamento em andamento');
+        return;
+    }
     carrinho = mesclarItensDaGrade(carrinho, novosItens);
     fecharModalGrade();
     atualizarCarrinho();
@@ -675,6 +762,7 @@ function adicionarItensDaGrade(novosItens) {
 }
 
 function confirmarGrade() {
+    if (checkoutConcluido) return;
     if (!comprasAtivas) {
         mostrarAviso('As compras estão temporariamente pausadas. Tente novamente mais tarde.', 'Compras pausadas');
         return;
@@ -721,6 +809,10 @@ function fecharModalIdentificacao() {
 
 async function confirmarIdentificacaoCliente(evento) {
     evento.preventDefault();
+    if (checkoutConcluido) {
+        mostrarAviso('Você já tem um pagamento Pix em andamento. Clique em “Fazer novo pedido” para iniciar outra compra.', 'Pagamento em andamento');
+        return;
+    }
     const campoNome = document.getElementById('identificacaoNome');
     const campoWhatsapp = document.getElementById('identificacaoWhatsapp');
     const erroNome = document.getElementById('identificacaoNomeErro');
@@ -806,6 +898,7 @@ async function confirmarIdentificacaoCliente(evento) {
 }
 
 function alterarQuantidade(cartId, delta) {
+    if (checkoutConcluido) return;
     if (!carrinhoInicializado) {
         mostrarAviso('Aguarde a recuperação da sua sacola antes de alterar as quantidades.', 'Carregando pedido');
         return;
@@ -826,6 +919,7 @@ function alterarQuantidade(cartId, delta) {
 }
 
 function removerItemCarrinho(cartId) {
+    if (checkoutConcluido) return;
     if (!carrinhoInicializado) {
         mostrarAviso('Aguarde a recuperação da sua sacola antes de remover itens.', 'Carregando pedido');
         return;
@@ -915,22 +1009,36 @@ function atualizarEstadoBotaoCheckout() {
 
 function atualizarCarrinho(sincronizarServidor = true) {
     const cartItemsContainer = document.getElementById('cartItems');
+    const cartProductItems = document.getElementById('cartProductItems');
     const cartCount = document.getElementById('cartCount');
     const cartCountMobile = document.getElementById('cartCountMobile');
     const cartSubtotal = document.getElementById('cartSubtotal');
     const cartDrawerTotal = document.getElementById('cartDrawerTotal');
 
-    if (!cartItemsContainer) return;
+    if (!cartItemsContainer || !cartProductItems) return;
 
-    salvarCarrinhoLocal();
+    if (sincronizarServidor) versaoCarrinhoLocal += 1;
+    if (!checkoutConcluido) salvarCarrinhoLocal();
 
     const totalItensCount = carrinho.reduce((acc, item) => acc + item.quantidade, 0);
     if (cartCount) cartCount.innerText = totalItensCount;
     if (cartCountMobile) cartCountMobile.innerText = totalItensCount;
+    const botaoCarrinhoFlutuante = document.getElementById('floatingCartButton');
+    const resumoCarrinhoFlutuante = document.getElementById('floatingCartSummary');
+    if (botaoCarrinhoFlutuante) botaoCarrinhoFlutuante.hidden = totalItensCount === 0;
+    if (resumoCarrinhoFlutuante) {
+        const subtotalCentavosFlutuante = carrinho.reduce(
+            (total, item) => total + Math.round(Number(item.preco || 0) * 100) * Number(item.quantidade || 0),
+            0,
+        );
+        const totalFlutuante = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
+            .format(subtotalCentavosFlutuante / 100);
+        resumoCarrinhoFlutuante.textContent = `${totalItensCount} ${totalItensCount === 1 ? 'peça' : 'peças'} • ${totalFlutuante}`;
+    }
 
     if (carrinho.length === 0) {
         cartItemsContainer.classList.add('is-empty');
-        cartItemsContainer.innerHTML = '<div class="empty-cart"><span class="empty-cart-icon" aria-hidden="true">+</span><strong>Seu pedido ainda está vazio</strong><p>Escolha os produtos e monte sua grade de atacado.</p><a class="empty-cart-link" href="#loja" onclick="toggleCarrinho()">Ver produtos</a></div>';
+        cartProductItems.innerHTML = '<div class="empty-cart"><span class="empty-cart-icon" aria-hidden="true">+</span><strong>Seu pedido ainda está vazio</strong><p>Escolha os produtos e monte sua grade de atacado.</p><a class="empty-cart-link" href="#loja" onclick="toggleCarrinho()">Ver produtos</a></div>';
         if (cartSubtotal) cartSubtotal.innerText = 'R$ 0,00';
         if (cartDrawerTotal) cartDrawerTotal.innerText = 'R$ 0,00';
         atualizarProgressoMinimoAtacado(0);
@@ -991,9 +1099,9 @@ function atualizarCarrinho(sincronizarServidor = true) {
                                 <span class="cart-color-dot" style="background:${t.cor || '#1c1c1a'}" title="Cor selecionada: ${t.cor || 'Não informada'}"></span>
                                 <span style="font-size: 11px; font-weight: 700; color: #334155; max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${t.cor || 'Cor'}</span>
                                 <span style="font-size: 11px; font-weight: 800; color: var(--brand-purple); min-width: 16px; text-align: center;">${t.tamanho}</span>
-                                <button onclick="alterarQuantidade('${t.cartId}', -1)" style="width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; background: #e2e8f0; color: #475569; border: none; cursor: pointer; border-radius: 3px; font-weight: bold; transition: 0.2s;" onmouseover="this.style.background='#cbd5e1'" onmouseout="this.style.background='#e2e8f0'">-</button>
+                                <button class="cart-quantity-button" type="button" aria-label="Diminuir quantidade de ${escaparTextoHTML(t.nome)}, tamanho ${escaparTextoHTML(t.tamanho)}" onclick="alterarQuantidade('${t.cartId}', -1)">-</button>
                                 <span style="font-size: 12px; font-weight: 700; color: #0f172a; min-width: 14px; text-align: center;">${t.quantidade}</span>
-                                <button onclick="alterarQuantidade('${t.cartId}', 1)" style="width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; background: #e2e8f0; color: #475569; border: none; cursor: pointer; border-radius: 3px; font-weight: bold; transition: 0.2s;" onmouseover="this.style.background='#cbd5e1'" onmouseout="this.style.background='#e2e8f0'">+</button>
+                                <button class="cart-quantity-button" type="button" aria-label="Aumentar quantidade de ${escaparTextoHTML(t.nome)}, tamanho ${escaparTextoHTML(t.tamanho)}" onclick="alterarQuantidade('${t.cartId}', 1)">+</button>
                                 <button class="cart-remove-item" type="button" onclick="removerItemCarrinho('${t.cartId}')" aria-label="Remover ${t.nome}, cor ${t.cor || 'não definida'}, tamanho ${t.tamanho} da sacola">Remover</button>
                             </div>
                         `).join('')}
@@ -1002,7 +1110,7 @@ function atualizarCarrinho(sincronizarServidor = true) {
             `;
         });
 
-        cartItemsContainer.innerHTML = html;
+        cartProductItems.innerHTML = html;
         const subtotal = subtotalCentavos / 100;
         if (cartSubtotal) cartSubtotal.innerText = `R$ ${subtotal.toFixed(2).replace('.', ',')}`;
         atualizarProgressoMinimoAtacado(subtotal);
@@ -1015,33 +1123,45 @@ function atualizarCarrinho(sincronizarServidor = true) {
 
     atualizarEstadoBotaoCheckout();
 
-    if (usuarioLogado && sincronizarServidor && carrinhoInicializado) {
-        sincronizarCarrinhoServidor().then(resultado => {
-            if (!resultado.sucesso && resultado.itensRemovidos?.length) {
-                mostrarAviso(resultado.mensagem, 'Sacola indisponível');
-            } else if (!resultado.sucesso) {
-                console.log('Não foi possível sincronizar a sacola:', resultado.mensagem);
-            }
-        });
-    } else if (!usuarioLogado && sincronizarServidor && carrinhoInicializado) {
-        sincronizarCarrinhoVisitante().then(resultado => {
-            if (!resultado.sucesso) {
-                if (resultado.item_indisponivel) {
-                    atualizarEstadoBotaoCheckout();
-                    mostrarAviso(resultado.mensagem, 'Estoque atualizado');
+    if (sincronizarServidor && carrinhoInicializado && !isSubmitting && !checkoutConcluido) {
+        window.clearTimeout(temporizadorSincronizacaoCarrinho);
+        temporizadorSincronizacaoCarrinho = window.setTimeout(async () => {
+            temporizadorSincronizacaoCarrinho = null;
+            const resultado = usuarioLogado
+                ? await sincronizarCarrinhoServidor()
+                : await sincronizarCarrinhoVisitante();
+            if (!resultado.sucesso && !resultado.sincronizacao_desatualizada) {
+                if (resultado.itensRemovidos?.length || resultado.item_indisponivel) {
+                    if (!usuarioLogado) atualizarEstadoBotaoCheckout();
+                    mostrarAviso(resultado.mensagem, usuarioLogado ? 'Sacola indisponível' : 'Estoque atualizado');
                 } else {
-                    console.log('Não foi possível sincronizar a sacola visitante:', resultado.mensagem);
+                    console.log('Não foi possível sincronizar a sacola:', resultado.mensagem);
                 }
             }
-        });
+        }, ATRASO_SINCRONIZACAO_CARRINHO);
     }
 }
 
-function sincronizarCarrinhoServidor(atividadeCliente = true) {
+function sincronizarCarrinhoServidor(atividadeCliente = true, duranteFinalizacao = false) {
+    if (checkoutConcluido || (isSubmitting && !duranteFinalizacao)) {
+        return Promise.resolve({
+            sucesso: false,
+            sincronizacao_bloqueada: true,
+            mensagem: 'A sincronização foi bloqueada enquanto o pedido está sendo finalizado.',
+        });
+    }
     const sincronizacao = sincronizacaoCarrinhoPendente.catch(() => {}).then(async () => {
+        if (checkoutConcluido || (isSubmitting && !duranteFinalizacao)) {
+            return {
+                sucesso: false,
+                sincronizacao_bloqueada: true,
+                mensagem: 'A sincronização foi bloqueada enquanto o pedido está sendo finalizado.',
+            };
+        }
         const itensRemovidos = [];
         try {
             while (true) {
+                const versaoEnviada = versaoCarrinhoLocal;
                 const resposta = await fetch('/api/carrinho/sync', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -1057,6 +1177,9 @@ function sincronizarCarrinhoServidor(atividadeCliente = true) {
                 const dados = await resposta.json();
                 if (resposta.ok) {
                     if (Object.prototype.hasOwnProperty.call(dados, 'pedido_id')) pedidoAtualId = dados.pedido_id;
+                    if (versaoEnviada !== versaoCarrinhoLocal) {
+                        return { ...dados, sincronizacao_desatualizada: true };
+                    }
                     if (Array.isArray(dados.carrinho)) {
                         carrinho = dados.carrinho.map((item, indice) => ({
                             ...item,
@@ -1075,6 +1198,9 @@ function sincronizarCarrinhoServidor(atividadeCliente = true) {
                     return dados;
                 }
 
+                if (versaoEnviada !== versaoCarrinhoLocal) {
+                    return { sucesso: true, sincronizacao_desatualizada: true };
+                }
                 const itemIndisponivel = dados.item_indisponivel;
                 const indiceItem = itemIndisponivel ? carrinho.findIndex(item =>
                     mesmaVariacaoCarrinho(item, itemIndisponivel)
@@ -1110,8 +1236,23 @@ function sincronizarCarrinhoServidor(atividadeCliente = true) {
 }
 
 function sincronizarCarrinhoVisitante(atividadeCliente = true) {
+    if (checkoutConcluido || isSubmitting) {
+        return Promise.resolve({
+            sucesso: false,
+            sincronizacao_bloqueada: true,
+            mensagem: 'A sincronização foi bloqueada enquanto o pedido está sendo finalizado.',
+        });
+    }
     const sincronizacao = sincronizacaoCarrinhoPendente.catch(() => {}).then(async () => {
+        if (checkoutConcluido || isSubmitting) {
+            return {
+                sucesso: false,
+                sincronizacao_bloqueada: true,
+                mensagem: 'A sincronização foi bloqueada enquanto o pedido está sendo finalizado.',
+            };
+        }
         try {
+            const versaoEnviada = versaoCarrinhoLocal;
             const resposta = await fetch('/api/carrinho/visitante', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1122,6 +1263,9 @@ function sincronizarCarrinhoVisitante(atividadeCliente = true) {
                 }),
             });
             const dados = await resposta.json();
+            if (versaoEnviada !== versaoCarrinhoLocal) {
+                return { sucesso: true, sincronizacao_desatualizada: true };
+            }
             if (!resposta.ok || !dados.sucesso) {
                 if (dados.item_indisponivel) {
                     const item = carrinho.find(itemCarrinho =>
@@ -1181,11 +1325,12 @@ async function restaurarCarrinhoSalvo(retomadaCheckout = null) {
     }
 
     const cartItemsContainer = document.getElementById('cartItems');
+    const cartProductItems = document.getElementById('cartProductItems');
     if (temSnapshotLocal) {
         atualizarCarrinho(false);
-    } else if (cartItemsContainer) {
+    } else if (cartItemsContainer && cartProductItems) {
         cartItemsContainer.classList.remove('is-empty');
-        cartItemsContainer.innerHTML = '<div class="empty-cart"><strong>Recuperando seu pedido...</strong></div>';
+        cartProductItems.innerHTML = '<div class="empty-cart"><strong>Recuperando seu pedido...</strong></div>';
     }
 
     try {
@@ -1343,6 +1488,113 @@ function esvaziarCarrinhoPedido() {
     atualizarCarrinho(false);
     limparCarrinhoLocal();
     limparChaveCheckoutIdempotencia();
+}
+
+function mostrarPagamentoPix(data) {
+    const cartItems = document.getElementById('cartItems');
+    const cartProductItems = document.getElementById('cartProductItems');
+    const cartFooter = document.getElementById('cartFooter');
+    const pixSection = document.getElementById('pix-section');
+    const painelPix = document.getElementById('pixPaymentPanel');
+    const imagemPix = document.getElementById('pixQrCodeImage');
+    const codigoPix = document.getElementById('pixCopyPasteCode');
+    const tituloPedido = document.getElementById('pixOrderTitle');
+    const resumoPedido = document.getElementById('pixOrderSummary');
+    const statusPagamento = document.getElementById('pixPaymentStatus');
+    const statusCopiarPix = document.getElementById('pixCopyStatus');
+    const botaoNovoPedido = document.getElementById('pixNewOrderButton');
+    const tituloGaveta = document.getElementById('cartDrawerTitle');
+
+    if (!cartItems || !cartProductItems || !cartFooter || !pixSection || !painelPix
+        || !imagemPix || !codigoPix || !tituloPedido || !resumoPedido || !botaoNovoPedido) {
+        throw new Error('Não foi possível exibir os dados do pagamento PIX.');
+    }
+
+    const quantidadePecas = carrinho.reduce((total, item) => total + Number(item.quantidade || 0), 0);
+    const subtotalCentavos = carrinho.reduce(
+        (total, item) => total + Math.round(Number(item.preco || 0) * 100) * Number(item.quantidade || 0),
+        0,
+    );
+    const totalCentavos = subtotalCentavos + (freteSelecionadoTipo === 'Excursão' ? 1000 : 0);
+    const total = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
+        .format(totalCentavos / 100);
+
+    tituloPedido.textContent = `Pedido #${data.pedido_id} gerado com sucesso!`;
+    resumoPedido.textContent = `${quantidadePecas} ${quantidadePecas === 1 ? 'peça' : 'peças'} • Total: ${total}`;
+    if (statusPagamento) statusPagamento.textContent = 'Aguardando confirmação do pagamento pelo Mercado Pago.';
+    if (statusCopiarPix) statusCopiarPix.textContent = '';
+    imagemPix.src = `data:image/png;base64,${data.qr_code_base64}`;
+    codigoPix.value = data.qr_code;
+    cartProductItems.hidden = true;
+    cartItems.classList.remove('is-empty');
+    cartFooter.hidden = true;
+    pixSection.hidden = false;
+    pixSection.classList.remove('hidden');
+    painelPix.hidden = false;
+    painelPix.classList.remove('hidden');
+    botaoNovoPedido.hidden = false;
+    if (tituloGaveta) tituloGaveta.textContent = 'Pagamento PIX';
+    pedidoAtualId = data.pedido_id;
+    limparCarrinhoLocal();
+}
+
+function iniciarNovoPedidoPix() {
+    pararAcompanhamentoPagamentoPix();
+    pedidoPixMonitoradoId = null;
+    checkoutConcluido = false;
+    isSubmitting = false;
+    carrinho = [];
+    pedidoAtualId = null;
+    carrinhoReservadoNoInicio = false;
+    reservaInicialCarrinho = [];
+    freteSelecionadoValor = 0;
+    freteSelecionadoTipo = 'Não selecionado';
+    observacaoPedido = '';
+
+    const cartItems = document.getElementById('cartItems');
+    const cartProductItems = document.getElementById('cartProductItems');
+    const cartFooter = document.getElementById('cartFooter');
+    const pixSection = document.getElementById('pix-section');
+    const painelPix = document.getElementById('pixPaymentPanel');
+    const painelConfirmacao = document.getElementById('pixConfirmationPanel');
+    const pixExpirado = document.getElementById('pixExpiredStatus');
+    const botaoNovoPedido = document.getElementById('pixNewOrderButton');
+    const imagemPix = document.getElementById('pixQrCodeImage');
+    const codigoPix = document.getElementById('pixCopyPasteCode');
+    const tituloGaveta = document.getElementById('cartDrawerTitle');
+    const campoObservacao = document.getElementById('observacaoPedido');
+    const botaoCheckout = document.getElementById('checkoutButton');
+
+    if (cartProductItems) cartProductItems.hidden = false;
+    if (cartFooter) cartFooter.hidden = false;
+    if (pixSection) {
+        pixSection.hidden = true;
+        pixSection.classList.add('hidden');
+    }
+    if (painelPix) {
+        painelPix.hidden = true;
+        painelPix.classList.add('hidden');
+    }
+    if (painelConfirmacao) {
+        painelConfirmacao.hidden = true;
+        painelConfirmacao.classList.add('hidden');
+    }
+    if (pixExpirado) {
+        pixExpirado.hidden = true;
+        pixExpirado.textContent = '';
+    }
+    if (botaoNovoPedido) botaoNovoPedido.hidden = true;
+    if (imagemPix) imagemPix.removeAttribute('src');
+    if (codigoPix) codigoPix.value = '';
+    if (tituloGaveta) tituloGaveta.textContent = 'Seu Pedido (Atacado)';
+    if (botaoCheckout) botaoCheckout.innerText = comprasAtivas ? 'Finalizar Pedido' : 'Compras pausadas';
+    if (campoObservacao) campoObservacao.value = '';
+    document.querySelectorAll('input[name="opcaoFrete"]').forEach(opcao => { opcao.checked = false; });
+    atualizarResumoFrete();
+    limparChaveCheckoutIdempotencia();
+    if (cartItems) cartItems.classList.add('is-empty');
+    atualizarCarrinho(false);
+    limparCarrinhoLocal();
 }
 
 function pararAcompanhamentoPagamentoPix() {
@@ -1521,6 +1773,8 @@ async function finalizarPedido(event) {
     }
 
     const btnCheckout = document.getElementById('checkoutButton');
+    window.clearTimeout(temporizadorSincronizacaoCarrinho);
+    temporizadorSincronizacaoCarrinho = null;
     isSubmitting = true;
     if (btnCheckout) {
         btnCheckout.innerHTML = '<span class="checkout-spinner" aria-hidden="true"></span> Preparando pedido...';
@@ -1528,7 +1782,7 @@ async function finalizarPedido(event) {
     atualizarEstadoBotaoCheckout();
 
     try {
-        const sincronizacao = await sincronizarCarrinhoServidor();
+        const sincronizacao = await sincronizarCarrinhoServidor(true, true);
         if (!sincronizacao.sucesso) {
             mostrarAviso(sincronizacao.mensagem || 'Não foi possível atualizar sua sacola.', 'Sacola indisponível');
             isSubmitting = false;
@@ -1605,38 +1859,22 @@ async function finalizarPedido(event) {
             data.qr_code &&
             data.qr_code_base64
         ) {
-            const secaoPix = document.getElementById('pix-section');
-            const painelPix = document.getElementById('pixPaymentPanel');
-            const imagemPix = document.getElementById('pixQrCodeImage');
-            const codigoPix = document.getElementById('pixCopyPasteCode');
-            if (!secaoPix || !painelPix || !imagemPix || !codigoPix) {
-                throw new Error('Não foi possível exibir os dados do pagamento PIX.');
-            }
             isSubmitting = false;
             checkoutConcluido = true;
-            esvaziarCarrinhoPedido();
-            secaoPix.hidden = false;
-            secaoPix.classList.remove('hidden');
+            mostrarPagamentoPix(data);
             const pixExpirado = document.getElementById('pixExpiredStatus');
             if (pixExpirado) {
                 pixExpirado.hidden = true;
                 pixExpirado.textContent = '';
             }
-            imagemPix.src = `data:image/png;base64,${data.qr_code_base64}`;
-            codigoPix.value = data.qr_code;
-            painelPix.classList.remove('hidden');
             atualizarMetodoPagamentoSelecionado();
             const statusPagamentoPix = document.getElementById('pixPaymentStatus');
             if (statusPagamentoPix) statusPagamentoPix.textContent = 'Aguardando confirmação do pagamento pelo Mercado Pago.';
             acompanharPagamentoPix(data.pedido_id);
-            document.getElementById('pixCopyStatus').textContent = '';
             if (btnCheckout) {
                 btnCheckout.innerText = 'PIX gerado';
             }
             atualizarEstadoBotaoCheckout();
-            if (!document.getElementById('radioCartao')?.checked) {
-                painelPix.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            }
         } else if (data.sucesso && data.url_whatsapp) {
             esvaziarCarrinhoPedido();
             if (data.status === 'PAGO' && data.mostrar_paga_fora_do_site) {
@@ -1677,12 +1915,14 @@ function abrirBuscaModal() {
             top: lojaSecao.getBoundingClientRect().top + window.scrollY - headerHeight - 20,
             behavior: 'smooth'
         });
+        atualizarBloqueioScroll();
     }
 }
 
 function fecharBuscaModal() {
     const modal = document.getElementById('searchModal');
     if (modal) modal.style.display = 'none';
+    atualizarBloqueioScroll();
 }
 
 let buscaProdutosTimer = null;
@@ -2143,6 +2383,8 @@ if (botaoCopiarPix) {
     });
 }
 
+document.getElementById('pixNewOrderButton')?.addEventListener('click', iniciarNovoPedidoPix);
+
 const botaoEntendiAviso = document.getElementById('btnEntendiAviso');
 if (botaoEntendiAviso) {
     botaoEntendiAviso.addEventListener('click', fecharModalCustom);
@@ -2151,6 +2393,21 @@ if (botaoEntendiAviso) {
 document.addEventListener('DOMContentLoaded', () => {
     const botaoCarregarMais = document.getElementById('loadMoreProducts');
     botaoCarregarMais?.addEventListener('click', () => carregarMaisProdutos(botaoCarregarMais));
+    document.querySelector('.category-palette-row')?.addEventListener('click', evento => {
+        const link = evento.target.closest('a.category-palette-item');
+        if (!link || evento.defaultPrevented || evento.button !== 0 || evento.metaKey || evento.ctrlKey || evento.shiftKey || evento.altKey) return;
+        evento.preventDefault();
+        carregarPaginaCatalogo(link.href);
+    });
+    document.getElementById('catalogPagination')?.addEventListener('click', evento => {
+        const link = evento.target.closest('a.page-link');
+        if (!link || evento.defaultPrevented || evento.button !== 0 || evento.metaKey || evento.ctrlKey || evento.shiftKey || evento.altKey) return;
+        evento.preventDefault();
+        carregarPaginaCatalogo(link.href);
+    });
+    window.addEventListener('popstate', () => {
+        carregarPaginaCatalogo(window.location.href, false);
+    });
     inicializarBannersSecundarios();
     document.querySelectorAll('#identificacaoWhatsapp, #loginWhatsapp, #cadWhatsapp')
         .forEach(campo => campo.addEventListener('input', aplicarMascaraTelefone));

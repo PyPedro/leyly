@@ -1,0 +1,23 @@
+{% if produtos.has_prev %}
+    <a href="{{ url_for('main.index', page=produtos.prev_num, categoria=categoria_atual or None, promocoes=1 if ver_todas_promocoes else None) }}#loja" class="page-link">Anterior</a>
+{% else %}
+    <span class="page-link disabled">Anterior</span>
+{% endif %}
+
+{% for page_num in produtos.iter_pages(left_edge=1, right_edge=1, left_current=2, right_current=2) %}
+    {% if page_num %}
+        {% if page_num == produtos.page %}
+            <span class="page-link active" aria-current="page">{{ page_num }}</span>
+        {% else %}
+            <a href="{{ url_for('main.index', page=page_num, categoria=categoria_atual or None, promocoes=1 if ver_todas_promocoes else None) }}#loja" class="page-link">{{ page_num }}</a>
+        {% endif %}
+    {% else %}
+        <span class="page-link ellipsis">...</span>
+    {% endif %}
+{% endfor %}
+
+{% if produtos.has_next %}
+    <a href="{{ url_for('main.index', page=produtos.next_num, categoria=categoria_atual or None, promocoes=1 if ver_todas_promocoes else None) }}#loja" class="page-link">Próxima</a>
+{% else %}
+    <span class="page-link disabled">Próxima</span>
+{% endif %}

@@ -81,8 +81,10 @@ def test_api_vitrine_carrega_catalogo_em_paginas(monkeypatch):
     assert primeira_pagina['has_next'] is True
     assert primeira_pagina['next_page'] == 2
     assert primeira_pagina['html'].count('class="product-card"') == 16
+    assert 'page=2#loja' in primeira_pagina['pagination_html']
     assert segunda_pagina['has_next'] is False
     assert segunda_pagina['html'].count('class="product-card"') == 1
+    assert 'aria-current="page">2</span>' in segunda_pagina['pagination_html']
 
 
 def test_migracao_frete_estimado_preserva_pedidos_existentes(tmp_path, monkeypatch):
