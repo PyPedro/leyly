@@ -518,7 +518,7 @@
                 Para pagamentos no cartão, você será redirecionado(a) para a nossa vendedora no WhatsApp para finalizar a transação com segurança.
             </div>
             <p id="checkoutBlocker" class="checkout-blocker" role="status" aria-live="polite" hidden></p>
-            <button type="button" id="checkoutButton" class="btn-checkout" aria-describedby="checkoutBlocker" disabled>{{ 'Finalizar Pedido' if compras_ativas else 'Compras pausadas' }}</button>
+            <button type="button" id="checkoutButton" class="btn-checkout" aria-describedby="checkoutBlocker">{{ 'Finalizar Pedido' if compras_ativas else 'Compras pausadas' }}</button>
         </div>
     </div>
 
@@ -557,6 +557,7 @@
             <div id="formLogin">
                 <h3 style="font-size: 15px; font-weight: 700; margin-bottom: 8px; color: #111;">Continue seu pedido</h3>
                 <p style="font-size: 12px; color: #666; line-height: 1.5; margin: 0 0 15px;">Não precisa ter cadastro. Informe seu nome e WhatsApp para continuar.</p>
+                <p id="authCheckoutMessage" class="auth-checkout-message" role="status" aria-live="polite" hidden></p>
                 <input type="text" id="loginNome" placeholder="Nome" autocomplete="name" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ddd; border-radius: 4px; font-size: 12px;">
                 <input type="tel" id="loginWhatsapp" placeholder="WhatsApp" autocomplete="tel" inputmode="numeric" style="width: 100%; padding: 10px; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 4px; font-size: 12px;">
                 <button onclick="fazerLogin()" style="width: 100%; padding: 12px; background: var(--brand-purple); color: #fff; border: none; border-radius: 4px; font-weight: 700; font-size: 12px; cursor: pointer;">CONTINUAR PARA O PEDIDO</button>
@@ -635,12 +636,12 @@
     </button>
 
     <script>
-        const usuarioLogado = {{ 'true' if usuario_logado else 'false' }};
+        let usuarioLogado = {{ 'true' if usuario_logado else 'false' }};
         const identificacaoClienteInicial = {{ {'nome': nome_cliente_atual, 'whatsapp': whatsapp_cliente_atual}|tojson }};
         const pedidoSemMinimo = {{ 'true' if pedido_sem_minimo else 'false' }};
         const comprasAtivas = {{ 'true' if compras_ativas else 'false' }};
     </script>
     {% if config.get('ONESIGNAL_APP_ID') %}<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>{% endif %}
-    <script src="{{ url_for('static', filename='script.js') }}?v=55" defer></script>
+    <script src="{{ url_for('static', filename='script.js') }}?v=56" defer></script>
 </body>
 </html>

@@ -18,6 +18,7 @@ let pedidoPixMonitoradoId = null;
 let acompanhamentoPixAtivo = false;
 let isSubmitting = false;
 let checkoutConcluido = false;
+let checkoutAguardandoIdentificacao = false;
 let checkoutIdempotencyKey = null;
 let sincronizacaoCarrinhoPendente = Promise.resolve();
 let temporizadorSincronizacaoCarrinho = null;
@@ -463,18 +464,33 @@ function resetarPedidoExpirado() {
 // ==========================================
 // FUNÇÕES DE AUTENTICAÇÃO E LOGIN
 // ==========================================
-function abrirAuthModal() {
+function abrirAuthModal(continuarCheckout = false) {
     const modal = document.getElementById('authModal');
     const campoNome = document.getElementById('loginNome');
     const campoWhatsapp = document.getElementById('loginWhatsapp');
+    const avisoCheckout = document.getElementById('authCheckoutMessage');
     if (campoNome && !campoNome.value) campoNome.value = nomeClienteAtual;
     if (campoWhatsapp && !campoWhatsapp.value) campoWhatsapp.value = formatarTelefoneCliente(whatsappClienteAtual);
+    if (avisoCheckout) {
+        avisoCheckout.hidden = !continuarCheckout;
+        avisoCheckout.textContent = continuarCheckout ? 'Informe seu nome e WhatsApp para continuar. Não é necessário criar uma conta.' : '';
+    }
     if (modal) modal.style.display = 'flex';
+    const campoParaFocar = continuarCheckout && campoNome && campoNome.value.trim().length < 2
+        ? campoNome
+        : continuarCheckout && campoWhatsapp && !telefoneClienteValido(campoWhatsapp.value)
+            ? campoWhatsapp
+            : campoNome;
+    window.setTimeout(() => campoParaFocar?.focus(), 0);
 }
 
 function fecharAuthModal() {
     const modal = document.getElementById('authModal');
     if (modal) modal.style.display = 'none';
+    if (checkoutAguardandoIdentificacao) {
+        checkoutAguardandoIdentificacao = false;
+        limparRetomadaCheckout();
+    }
 }
 
 function alternarAbaAuth(aba) {
@@ -500,7 +516,7 @@ function alternarAbaAuth(aba) {
     }
 }
 
-function fazerLogin() {
+async function fazerLogin() {
     const nome = document.getElementById('loginNome').value.trim();
     const whatsapp = document.getElementById('loginWhatsapp').value.trim();
 
@@ -509,17 +525,30 @@ function fazerLogin() {
         return;
     }
 
-    fetch('/api/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nome, whatsapp })
-    })
-    .then(async resposta => {
+    try {
+        const resposta = await fetch('/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nome, whatsapp })
+        });
         const data = await resposta.json();
         if (!resposta.ok || !data.sucesso) throw new Error(data.mensagem || 'Não foi possível continuar.');
+
+        if (checkoutAguardandoIdentificacao) {
+            usuarioLogado = true;
+            nomeClienteAtual = data.nome || nome;
+            whatsappClienteAtual = whatsapp.replace(/\D/g, '');
+            checkoutAguardandoIdentificacao = false;
+            limparRetomadaCheckout();
+            fecharAuthModal();
+            await finalizarPedido();
+            return;
+        }
+
         window.location.reload();
-    })
-    .catch(erro => mostrarAviso(erro.message || 'Falha de conexão. Tente novamente.', 'Não foi possível continuar'));
+    } catch (erro) {
+        mostrarAviso(erro.message || 'Falha de conexão. Tente novamente.', 'Não foi possível continuar');
+    }
 }
 
 function fazerCadastro() {
@@ -1000,10 +1029,24 @@ function atualizarEstadoBotaoCheckout() {
         pendencia = 'Escolha uma forma de envio para liberar a finalização.';
     }
 
-    botaoCheckout.disabled = Boolean(pendencia);
+    botaoCheckout.disabled = false;
     if (avisoCheckout) {
         avisoCheckout.textContent = pendencia;
         avisoCheckout.hidden = !pendencia;
+    }
+}
+
+function mostrarPendenciaCheckout(mensagem, seletorFoco) {
+    const avisoCheckout = document.getElementById('checkoutBlocker');
+    if (avisoCheckout) {
+        avisoCheckout.textContent = mensagem;
+        avisoCheckout.hidden = false;
+    }
+    const elementoFoco = document.querySelector(seletorFoco);
+    if (elementoFoco) {
+        elementoFoco.closest('.pickup-option')?.classList.add('checkout-needs-attention');
+        elementoFoco.focus({ preventScroll: true });
+        elementoFoco.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
 }
 
@@ -1431,6 +1474,8 @@ function consultarCepEntrega() {
 function selecionarFrete(valor, tipoTransportadora) {
     freteSelecionadoValor = tipoTransportadora === 'Excursão' ? 10 : 0;
     freteSelecionadoTipo = tipoTransportadora;
+    document.querySelectorAll('.pickup-option.checkout-needs-attention')
+        .forEach(opcao => opcao.classList.remove('checkout-needs-attention'));
 
     atualizarResumoFrete();
     atualizarCarrinho();
@@ -1748,7 +1793,10 @@ async function finalizarPedido(event) {
         return;
     }
     if (!fretesValidos.includes(freteSelecionadoTipo)) {
-        mostrarAviso('Escolha uma forma de envio antes de finalizar o pedido.', 'Frete obrigatório');
+        mostrarPendenciaCheckout(
+            'Escolha uma forma de envio para continuar com o pedido.',
+            '.pickup-option input[name="opcaoFrete"]',
+        );
         return;
     }
     if (!['pix', 'cartao'].includes(metodoPagamento)) {
@@ -1761,8 +1809,49 @@ async function finalizarPedido(event) {
     }
 
     if (!usuarioLogado) {
-        if (salvarRetomadaCheckout()) abrirAuthModal();
-        return;
+        if (!salvarRetomadaCheckout()) return;
+        if (!clienteIdentificado()) {
+            checkoutAguardandoIdentificacao = true;
+            if (document.getElementById('checkoutBlocker')) {
+                document.getElementById('checkoutBlocker').textContent = 'Informe seu nome e WhatsApp para continuar.';
+                document.getElementById('checkoutBlocker').hidden = false;
+            }
+            abrirAuthModal(true);
+            return;
+        }
+
+        const botaoPreparandoCheckout = document.getElementById('checkoutButton');
+        isSubmitting = true;
+        if (botaoPreparandoCheckout) {
+            botaoPreparandoCheckout.innerHTML = '<span class="checkout-spinner" aria-hidden="true"></span> Preparando pedido...';
+        }
+        atualizarEstadoBotaoCheckout();
+        try {
+            const respostaLogin = await fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    nome: nomeClienteAtual.trim(),
+                    whatsapp: formatarTelefoneCliente(whatsappClienteAtual),
+                }),
+            });
+            const dadosLogin = await respostaLogin.json();
+            if (!respostaLogin.ok || !dadosLogin.sucesso) {
+                throw new Error(dadosLogin.mensagem || 'Não foi possível preparar seus dados para o pedido.');
+            }
+            usuarioLogado = true;
+            nomeClienteAtual = dadosLogin.nome || nomeClienteAtual;
+            limparRetomadaCheckout();
+            isSubmitting = false;
+            if (botaoPreparandoCheckout) botaoPreparandoCheckout.textContent = 'Finalizar Pedido';
+            atualizarEstadoBotaoCheckout();
+        } catch (erro) {
+            isSubmitting = false;
+            if (botaoPreparandoCheckout) botaoPreparandoCheckout.textContent = 'Finalizar Pedido';
+            atualizarEstadoBotaoCheckout();
+            mostrarAviso(erro.message || 'Não foi possível preparar seus dados para o pedido.', 'Não foi possível continuar');
+            return;
+        }
     }
 
     const subtotalAtual = carrinho.reduce((acc, item) => acc + Math.round(Number(item.preco) * 100) * Number(item.quantidade), 0) / 100;

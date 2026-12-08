@@ -412,7 +412,8 @@ def test_sacola_visitante_salva_identificacao_e_exibe_whatsapp_no_painel(recover
     assert sincronizacao.status_code == 200
     assert pagina.status_code == 200
     html_pagina = pagina.get_data(as_text=True)
-    assert 'script.js?v=54' in html_pagina
+    assert 'script.js?v=56' in html_pagina
+    assert 'id="checkoutButton" class="btn-checkout" aria-describedby="checkoutBlocker">' in html_pagina
     assert 'identificacaoModal' in html_pagina
     assert 'identificacaoClienteInicial' in html_pagina
     assert 'id="pixOrderTitle"' in html_pagina
