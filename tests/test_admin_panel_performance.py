@@ -7,7 +7,7 @@ from sqlalchemy.dialects import postgresql
 
 from app import create_app, db
 from app.models import Admin, Pedido, Produto, Usuario
-from app.routes import _consulta_clientes_dashboard
+from app.routes import _consulta_clientes_dashboard, _consulta_fretes_dashboard
 
 
 def _criar_app_admin(monkeypatch):
@@ -131,10 +131,41 @@ def test_agrupamento_de_clientes_usa_a_mesma_expressao_no_postgresql(monkeypatch
         compilada = _consulta_clientes_dashboard(True).statement.compile(
             dialect=postgresql.dialect(),
         )
+        fretes_compilada = str(
+            _consulta_fretes_dashboard(True).statement.compile(
+                dialect=postgresql.dialect(),
+            )
+        )
 
     trecho_select, trecho_group_by = str(compilada).split(' GROUP BY ', 1)
     expressao_select = trecho_select[len('SELECT '):].split(' AS cliente_nome', 1)[0]
     assert expressao_select == trecho_group_by
+    assert 'GROUP BY pedido.frete_tipo' in fretes_compilada
+    assert 'GROUP BY coalesce' not in fretes_compilada
+
+
+def test_fretes_nulos_e_vazios_sao_combinados_em_nao_selecionado(monkeypatch):
+    app, ids = _criar_app_admin(monkeypatch)
+    with app.app_context():
+        pedido_pago = db.session.get(Pedido, ids['pedido_pago'])
+        pedido_pago.frete_tipo = None
+        pedido_vazio = Pedido(
+            usuario_id=pedido_pago.usuario_id,
+            nome_cliente='Cliente Painel',
+            status='PAGO',
+            frete_tipo='',
+            itens='[]',
+            valor_total=0,
+        )
+        db.session.add(pedido_vazio)
+        db.session.commit()
+
+    with app.test_client() as client:
+        _login(client)
+        dados = client.get('/api/admin/dashboard').get_json()
+
+    assert dados['graficos']['fretes_labels'] == ['Não Selecionado']
+    assert dados['graficos']['fretes_data'] == [2]
 
 
 def test_falha_do_dashboard_e_logada_e_retorna_erro_controlado(monkeypatch, caplog):

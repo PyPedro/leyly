@@ -4086,23 +4086,10 @@ def _carregar_dados_dashboard_admin():
         nome: quantidade
         for nome, quantidade in _consulta_clientes_dashboard(filtro_pagamentos).all()
     }
-    fretes = {
-        tipo: quantidade
-        for tipo, quantidade in db.session.query(
-            db.func.coalesce(
-                db.func.nullif(Pedido.frete_tipo, ''),
-                'Não Selecionado',
-            ),
-            db.func.count(Pedido.id),
-        ).filter(
-            filtro_pagamentos,
-        ).group_by(
-            db.func.coalesce(
-                db.func.nullif(Pedido.frete_tipo, ''),
-                'Não Selecionado',
-            ),
-        ).all()
-    }
+    fretes = {}
+    for tipo, quantidade in _consulta_fretes_dashboard(filtro_pagamentos).all():
+        tipo_normalizado = tipo or 'Não Selecionado'
+        fretes[tipo_normalizado] = fretes.get(tipo_normalizado, 0) + quantidade
     itens_vendidos = db.session.query(Pedido.id, Pedido.itens).filter(
         filtro_pagamentos,
     ).order_by(Pedido.id.asc()).all()
@@ -4195,6 +4182,17 @@ def _consulta_clientes_dashboard(filtro_pagamentos):
         filtro_pagamentos,
     ).group_by(
         cliente_nome,
+    )
+
+
+def _consulta_fretes_dashboard(filtro_pagamentos):
+    return db.session.query(
+        Pedido.frete_tipo,
+        db.func.count(Pedido.id),
+    ).filter(
+        filtro_pagamentos,
+    ).group_by(
+        Pedido.frete_tipo,
     )
 
 
