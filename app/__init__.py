@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+from datetime import timedelta
 
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
@@ -70,6 +71,7 @@ def create_app():
     app.config['SECRET_KEY'] = secret_key or 'leyly-local-development-key'
     app.config['SQLALCHEMY_DATABASE_URI'] = database_url
     app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True, 'pool_recycle': 1800}
+    app.config['PIX_EXPIRACAO_MINUTOS'] = max(1, int(os.environ.get('PIX_EXPIRACAO_MINUTOS', '45')))
     app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 86400
     app.config['UPLOAD_FOLDER'] = os.path.abspath(os.environ.get('UPLOAD_DIR') or os.path.join(app.static_folder, 'uploads'))
     app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
@@ -260,6 +262,36 @@ def create_app():
                 conexao.execute(text('ALTER TABLE pedido ADD COLUMN payment_id VARCHAR(100)'))
             if 'valor_total_pix' not in colunas_pedido:
                 conexao.execute(text('ALTER TABLE pedido ADD COLUMN valor_total_pix FLOAT'))
+            if 'pix_ativo' not in colunas_pedido:
+                conexao.execute(text(
+                    'ALTER TABLE pedido ADD COLUMN pix_ativo BOOLEAN NOT NULL DEFAULT FALSE'
+                ))
+            if 'pix_expira_em' not in colunas_pedido:
+                conexao.execute(text('ALTER TABLE pedido ADD COLUMN pix_expira_em TIMESTAMP'))
+            if 'pix_expirado_em' not in colunas_pedido:
+                conexao.execute(text('ALTER TABLE pedido ADD COLUMN pix_expirado_em TIMESTAMP'))
+            referencia_pix_legada = (
+                'COALESCE(ultima_atividade_cliente_em, data_atualizacao, criado_em)'
+                if 'ultima_atividade_cliente_em' in colunas_pedido
+                else 'COALESCE(data_atualizacao, criado_em)'
+            )
+            pedidos_pix_legados = conexao.execute(text(
+                f"SELECT id, {referencia_pix_legada} "
+                "FROM pedido WHERE status = 'PAGAMENTO' "
+                "AND forma_pagamento = 'MERCADO_PAGO' AND payment_id IS NOT NULL "
+                "AND pix_ativo = FALSE AND pix_expirado_em IS NULL"
+            )).all()
+            for pedido_id, data_referencia_pix in pedidos_pix_legados:
+                data_expiracao_pix = data_referencia_pix + timedelta(
+                    minutes=app.config['PIX_EXPIRACAO_MINUTOS']
+                )
+                conexao.execute(text(
+                    'UPDATE pedido SET pix_ativo = TRUE, pix_expira_em = :expira_em '
+                    'WHERE id = :pedido_id'
+                ), {
+                    'expira_em': data_expiracao_pix,
+                    'pedido_id': pedido_id,
+                })
             if 'lembrete_enviado' not in colunas_pedido:
                 conexao.execute(text('ALTER TABLE pedido ADD COLUMN lembrete_enviado BOOLEAN NOT NULL DEFAULT FALSE'))
             if 'ultima_atividade_cliente_em' not in colunas_pedido:

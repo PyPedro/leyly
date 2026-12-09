@@ -11,6 +11,8 @@ let reservaInicialCarrinho = [];
 let observacaoPedido = '';
 let temporizadorObservacaoPedido = null;
 let temporizadorStatusPix = null;
+let temporizadorExpiracaoPix = null;
+let expiracaoPixEm = null;
 let pedidoPixMonitoradoId = null;
 let acompanhamentoPixAtivo = false;
 let isSubmitting = false;
@@ -1453,6 +1455,7 @@ function mostrarPagamentoPix(data) {
     const resumoPedido = document.getElementById('pixOrderSummary');
     const statusPagamento = document.getElementById('pixPaymentStatus');
     const statusCopiarPix = document.getElementById('pixCopyStatus');
+    const contagemRegressiva = document.getElementById('pixExpirationCountdown');
     const botaoNovoPedido = document.getElementById('pixNewOrderButton');
     const tituloGaveta = document.getElementById('cartDrawerTitle');
 
@@ -1473,6 +1476,7 @@ function mostrarPagamentoPix(data) {
     resumoPedido.textContent = `${quantidadePecas} ${quantidadePecas === 1 ? 'peça' : 'peças'} • Total: ${total}`;
     if (statusPagamento) statusPagamento.textContent = 'Aguardando confirmação do pagamento pelo Mercado Pago.';
     if (statusCopiarPix) statusCopiarPix.textContent = '';
+    if (contagemRegressiva) contagemRegressiva.textContent = '';
     imagemPix.src = `data:image/png;base64,${data.qr_code_base64}`;
     codigoPix.value = data.qr_code;
     cartProductItems.hidden = true;
@@ -1486,6 +1490,7 @@ function mostrarPagamentoPix(data) {
     if (tituloGaveta) tituloGaveta.textContent = 'Pagamento PIX';
     pedidoAtualId = data.pedido_id;
     limparCarrinhoLocal();
+    iniciarContagemRegressivaPix(data.pix_expira_em);
 }
 
 function iniciarNovoPedidoPix() {
@@ -1546,8 +1551,104 @@ function iniciarNovoPedidoPix() {
 
 function pararAcompanhamentoPagamentoPix() {
     window.clearTimeout(temporizadorStatusPix);
+    window.clearInterval(temporizadorExpiracaoPix);
     temporizadorStatusPix = null;
+    temporizadorExpiracaoPix = null;
     acompanhamentoPixAtivo = false;
+}
+
+function mostrarPixExpirado() {
+    const painelPix = document.getElementById('pixPaymentPanel');
+    const pixExpirado = document.getElementById('pixExpiredStatus');
+    const botaoNovoPedido = document.getElementById('pixNewOrderButton');
+    const imagemPix = document.getElementById('pixQrCodeImage');
+    const codigoPix = document.getElementById('pixCopyPasteCode');
+    const statusPagamento = document.getElementById('pixPaymentStatus');
+    if (painelPix) {
+        painelPix.hidden = true;
+        painelPix.classList.add('hidden');
+    }
+    if (imagemPix) imagemPix.removeAttribute('src');
+    if (codigoPix) codigoPix.value = '';
+    if (pixExpirado) {
+        pixExpirado.textContent = 'Este QR Code Pix expirou por falta de confirmação de pagamento';
+        pixExpirado.hidden = false;
+    }
+    if (statusPagamento) statusPagamento.textContent = '';
+    if (botaoNovoPedido) {
+        botaoNovoPedido.textContent = 'Gerar novo Pix';
+        botaoNovoPedido.hidden = false;
+    }
+    const contagemRegressiva = document.getElementById('pixExpirationCountdown');
+    if (contagemRegressiva) contagemRegressiva.textContent = '';
+    window.clearInterval(temporizadorExpiracaoPix);
+    temporizadorExpiracaoPix = null;
+}
+
+function iniciarContagemRegressivaPix(expiraEm) {
+    window.clearInterval(temporizadorExpiracaoPix);
+    expiracaoPixEm = Date.parse(expiraEm || '');
+    const contagemRegressiva = document.getElementById('pixExpirationCountdown');
+    if (!Number.isFinite(expiracaoPixEm) || !contagemRegressiva) return;
+    const atualizar = () => {
+        const segundos = Math.max(0, Math.ceil((expiracaoPixEm - Date.now()) / 1000));
+        if (segundos <= 0) {
+            mostrarPixExpirado();
+            return;
+        }
+        const minutos = Math.floor(segundos / 60);
+        const restante = segundos % 60;
+        contagemRegressiva.textContent =
+            `QR Code válido por ${String(minutos).padStart(2, '0')}:${String(restante).padStart(2, '0')}`;
+    };
+    atualizar();
+    if (expiracaoPixEm > Date.now()) {
+        temporizadorExpiracaoPix = window.setInterval(atualizar, 1000);
+    }
+}
+
+async function renovarPixExpirado() {
+    if (!pedidoPixMonitoradoId) {
+        iniciarNovoPedidoPix();
+        return;
+    }
+    const botao = document.getElementById('pixNewOrderButton');
+    if (botao) {
+        botao.disabled = true;
+        botao.textContent = 'Preparando novo Pix...';
+    }
+    try {
+        const resposta = await fetch(
+            `/api/pedidos/${encodeURIComponent(pedidoPixMonitoradoId)}/pix/renovar`,
+            { method: 'POST', headers: { Accept: 'application/json' } },
+        );
+        const dados = await resposta.json();
+        if (!resposta.ok || !dados.sucesso) {
+            if (dados.pagamento_confirmado) {
+                const resumo = await fetch(
+                    `/api/pedidos/${encodeURIComponent(pedidoPixMonitoradoId)}/resumo`,
+                    { cache: 'no-store', headers: { Accept: 'application/json' } },
+                ).then(respostaResumo => respostaResumo.json());
+                if (resumo.pagamento_confirmado) {
+                    mostrarConfirmacaoPagamentoPix(resumo.resumo, resumo.url_whatsapp);
+                    pararAcompanhamentoPagamentoPix();
+                    return;
+                }
+            }
+            throw new Error(dados.mensagem || 'Não foi possível gerar um novo Pix.');
+        }
+        limparChaveCheckoutIdempotencia();
+        window.location.assign('/?abrir_carrinho=1&renovar_pix=1');
+    } catch (erro) {
+        const pixExpirado = document.getElementById('pixExpiredStatus');
+        if (pixExpirado) {
+            pixExpirado.textContent = `${erro.message} Se o pagamento tiver sido aprovado, aguarde a confirmação antes de tentar novamente.`;
+        }
+        if (botao) {
+            botao.disabled = false;
+            botao.textContent = 'Tentar gerar novo Pix';
+        }
+    }
 }
 
 function mostrarConfirmacaoPagamentoPix(resumo, urlWhatsapp) {
@@ -1647,16 +1748,13 @@ function acompanharPagamentoPix(pedidoId) {
                 pararAcompanhamentoPagamentoPix();
                 return;
             }
-            if (dados.status === 'EXPIRADO') {
-                const painelPix = document.getElementById('pixPaymentPanel');
-                const pixExpirado = document.getElementById('pixExpiredStatus');
-                if (painelPix) painelPix.hidden = true;
-                if (pixExpirado) {
-                    pixExpirado.textContent = 'Este PIX expirou. Volte à loja para iniciar um novo pedido.';
-                    pixExpirado.hidden = false;
-                }
-                pararAcompanhamentoPagamentoPix();
+            if (dados.status === 'EXPIRADO' || dados.pix_ativo === false) {
+                mostrarPixExpirado();
+                temporizadorStatusPix = window.setTimeout(consultarStatus, 30000);
                 return;
+            }
+            if (dados.pix_expira_em) {
+                iniciarContagemRegressivaPix(dados.pix_expira_em);
             }
             if (!['PAGAMENTO', 'ABERTO'].includes(dados.status)) {
                 if (statusPagamento) statusPagamento.textContent = `Status atual do pedido: ${dados.status}.`;
@@ -2366,7 +2464,11 @@ if (botaoCopiarPix) {
     });
 }
 
-document.getElementById('pixNewOrderButton')?.addEventListener('click', iniciarNovoPedidoPix);
+document.getElementById('pixNewOrderButton')?.addEventListener('click', () => {
+    const botao = document.getElementById('pixNewOrderButton');
+    if (botao?.textContent.includes('Pix')) renovarPixExpirado();
+    else iniciarNovoPedidoPix();
+});
 
 const botaoEntendiAviso = document.getElementById('btnEntendiAviso');
 if (botaoEntendiAviso) {
@@ -2396,9 +2498,23 @@ document.addEventListener('DOMContentLoaded', () => {
         .forEach(campo => campo.addEventListener('input', aplicarMascaraTelefone));
     carrinhoLocalDisponivel = carregarCarrinhoLocal();
     const retomadaCheckout = usuarioLogado ? carregarRetomadaCheckout() : null;
-    const abrirCarrinho = new URLSearchParams(window.location.search).get('abrir_carrinho') === '1';
+    const parametrosPagina = new URLSearchParams(window.location.search);
+    const abrirCarrinho = parametrosPagina.get('abrir_carrinho') === '1';
+    const renovarPix = parametrosPagina.get('renovar_pix') === '1';
     restaurarCarrinhoSalvo(retomadaCheckout).then(() => {
-        if (abrirCarrinho && carrinho.length) toggleCarrinho();
+        if (renovarPix && carrinho.length) {
+            document.querySelector('input[name="metodoPagamento"][value="pix"]')?.click();
+            if (abrirCarrinho) toggleCarrinho();
+            parametrosPagina.delete('renovar_pix');
+            window.history.replaceState(
+                null,
+                '',
+                `${window.location.pathname}${parametrosPagina.toString() ? `?${parametrosPagina}` : ''}${window.location.hash}`,
+            );
+            window.setTimeout(() => finalizarPedido(), 0);
+        } else if (abrirCarrinho && carrinho.length) {
+            toggleCarrinho();
+        }
     });
 });
 

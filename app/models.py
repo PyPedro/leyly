@@ -222,6 +222,9 @@ class Pedido(db.Model):
     lembrete_enviado = db.Column(Boolean, default=False, nullable=False)
     payment_id = db.Column(db.String(100), nullable=True, index=True)
     valor_total_pix = db.Column(db.Float, nullable=True)
+    pix_ativo = db.Column(Boolean, default=False, nullable=False)
+    pix_expira_em = db.Column(db.DateTime, nullable=True)
+    pix_expirado_em = db.Column(db.DateTime, nullable=True)
 
     usuario = db.relationship('Usuario', backref=db.backref('pedidos', lazy=True))
 

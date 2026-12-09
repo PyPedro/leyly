@@ -1,14 +1,14 @@
 import os
 from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
-from flask import Blueprint, abort, render_template, request, jsonify, redirect, url_for, session, current_app, flash, has_request_context
+from flask import Blueprint, abort, render_template, request, jsonify, redirect, url_for, session, current_app, flash, has_app_context, has_request_context
 from app.models import Produto, ProdutoImagem, Usuario, Pedido, CarrinhoVisitante, CheckoutIdempotencia, Admin, Visita, ImagemSite, ImportacaoEstoque, ConfiguracaoLoja, EstoqueMovimento, preco_com_acrescimo, preco_final_com_desconto, recalcular_total_pedido
 from app import db
 from flask_login import login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 import mercadopago
-from sqlalchemy import and_, or_, text
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy import and_, case, event, or_, text
+from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import requests
 import json
@@ -17,6 +17,8 @@ import math
 import secrets
 import hashlib
 import unicodedata
+import threading
+import time
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from datetime import datetime, timedelta, timezone
@@ -24,6 +26,8 @@ from zoneinfo import ZoneInfo
 from urllib.parse import urlparse
 
 main_bp = Blueprint('main', __name__)
+ADMIN_PANEL_CACHE_TTL_SECONDS = 20
+ADMIN_PANEL_CACHE_EXTENSION_KEY = 'admin_panel_response_cache'
 VALOR_MINIMO_ATACADO = 330.00
 TEMPO_INATIVIDADE_CARRINHO_MINUTOS = 45
 CHAVE_SESSAO_CARRINHO_VISITANTE = 'carrinho_visitante_token'
@@ -64,6 +68,69 @@ ROTAS_VENDEDORA = {
     'main.api_admin_produtos',
     'main.api_gerar_etiqueta',
 }
+
+
+def _admin_panel_cache():
+    return current_app.extensions.setdefault(
+        ADMIN_PANEL_CACHE_EXTENSION_KEY,
+        {'entries': {}, 'lock': threading.RLock()},
+    )
+
+
+def _get_admin_panel_cache(key):
+    cache = _admin_panel_cache()
+    with cache['lock']:
+        entrada = cache['entries'].get(key)
+        if not entrada:
+            return None
+        expiracao, dados = entrada
+        if expiracao <= time.monotonic():
+            del cache['entries'][key]
+            return None
+        return dados
+
+
+def _set_admin_panel_cache(key, dados):
+    cache = _admin_panel_cache()
+    agora = time.monotonic()
+    with cache['lock']:
+        cache['entries'] = {
+            chave: entrada
+            for chave, entrada in cache['entries'].items()
+            if entrada[0] > agora
+        }
+        cache['entries'][key] = (agora + ADMIN_PANEL_CACHE_TTL_SECONDS, dados)
+
+
+def _invalidar_cache_painel(app):
+    cache = app.extensions.get(ADMIN_PANEL_CACHE_EXTENSION_KEY)
+    if cache:
+        with cache['lock']:
+            cache['entries'].clear()
+
+
+@event.listens_for(Session, 'before_flush')
+def _marcar_cache_painel_para_invalidacao(session_db, flush_context, instances):
+    modelos_painel = (Pedido, CarrinhoVisitante, Produto, ProdutoImagem, Usuario)
+    if any(
+        isinstance(objeto, modelos_painel)
+        for conjunto in (session_db.new, session_db.dirty, session_db.deleted)
+        for objeto in conjunto
+    ):
+        if has_app_context():
+            session_db.info['admin_panel_cache_app'] = current_app._get_current_object()
+
+
+@event.listens_for(Session, 'after_commit')
+def _invalidar_cache_painel_apos_commit(session_db):
+    app = session_db.info.pop('admin_panel_cache_app', None)
+    if app is not None:
+        _invalidar_cache_painel(app)
+
+
+@event.listens_for(Session, 'after_rollback')
+def _limpar_invalidacao_painel_apos_rollback(session_db):
+    session_db.info.pop('admin_panel_cache_app', None)
 
 
 def tipo_acesso_admin_atual():
@@ -126,6 +193,11 @@ def data_local_recife(data):
 
 
 def prazo_pagamento_pedido(pedido):
+    if pedido.pix_expira_em:
+        expiracao = pedido.pix_expira_em
+        if expiracao.tzinfo is None:
+            return expiracao.replace(tzinfo=FUSO_UTC)
+        return expiracao.astimezone(FUSO_UTC)
     ultima_atividade = ultima_atividade_pedido(pedido)
     if ultima_atividade.tzinfo is None:
         ultima_atividade = ultima_atividade.replace(tzinfo=FUSO_UTC)
@@ -139,7 +211,9 @@ def ultima_atividade_pedido(pedido):
 
 
 def pedido_prazo_pagamento_expirado(pedido, agora=None):
-    if pedido.forma_pagamento == 'CARTAO_WHATSAPP' or pedido.payment_id:
+    if pedido.status in STATUS_PEDIDOS_PAGOS or pedido.forma_pagamento == 'CARTAO_WHATSAPP':
+        return False
+    if pedido.payment_id and not pedido.pix_expira_em:
         return False
     return (agora or datetime.now(FUSO_UTC)) >= prazo_pagamento_pedido(pedido)
 
@@ -534,6 +608,195 @@ def limpar_carrinhos_abandonados():
         )
         raise
 
+
+def _cancelar_cobranca_pix_mercadopago(payment_id):
+    try:
+        resposta = consultar_pagamento_mercadopago(payment_id)
+        if resposta.status_code != 200:
+            current_app.logger.error(
+                'Mercado Pago retornou HTTP %s ao verificar a cobrança Pix %s para expiração.',
+                resposta.status_code,
+                payment_id,
+            )
+            return None
+        pagamento = resposta.json()
+    except (requests.RequestException, RuntimeError, ValueError):
+        current_app.logger.exception(
+            'Não foi possível verificar a cobrança Pix %s antes da expiração.',
+            payment_id,
+        )
+        return None
+
+    if not isinstance(pagamento, dict):
+        current_app.logger.error(
+            'Resposta inválida ao verificar a cobrança Pix %s antes da expiração.',
+            payment_id,
+        )
+        return None
+    status = str(pagamento.get('status') or '').casefold()
+    if status == 'approved':
+        return pagamento
+    if status in {'cancelled', 'rejected', 'refunded', 'charged_back'}:
+        return pagamento
+    if status not in {'pending', 'in_process'}:
+        current_app.logger.warning(
+            'Cobrança Pix %s não expirada: estado remoto não reconhecido (%s).',
+            payment_id,
+            status or 'ausente',
+        )
+        return None
+
+    access_token = os.environ.get('MERCADO_PAGO_ACCESS_TOKEN') or current_app.config.get(
+        'MERCADO_PAGO_ACCESS_TOKEN', ''
+    )
+    access_token = str(access_token or '').strip()
+    if not access_token:
+        current_app.logger.error(
+            'Mercado Pago não configurado; cobrança Pix %s não foi expirada.',
+            payment_id,
+        )
+        return None
+
+    try:
+        resposta_cancelamento = requests.put(
+            f'https://api.mercadopago.com/v1/payments/{payment_id}',
+            headers={
+                'Authorization': f'Bearer {access_token}',
+                'Content-Type': 'application/json',
+            },
+            json={'status': 'cancelled'},
+            timeout=3,
+        )
+        if resposta_cancelamento.status_code not in (200, 201):
+            current_app.logger.warning(
+                'Mercado Pago retornou HTTP %s ao cancelar a cobrança Pix %s; '
+                'o pedido permanecerá ativo até confirmar o estado remoto.',
+                resposta_cancelamento.status_code,
+                payment_id,
+            )
+            return None
+        pagamento_cancelado = resposta_cancelamento.json()
+    except (requests.RequestException, ValueError):
+        current_app.logger.exception(
+            'Não foi possível cancelar a cobrança Pix %s no Mercado Pago.',
+            payment_id,
+        )
+        return None
+
+    if not isinstance(pagamento_cancelado, dict):
+        return None
+    status_cancelado = str(pagamento_cancelado.get('status') or '').casefold()
+    if status_cancelado == 'approved':
+        return pagamento_cancelado
+    if status_cancelado in {'cancelled', 'rejected', 'refunded', 'charged_back'}:
+        return pagamento_cancelado
+    current_app.logger.warning(
+        'Cancelamento da cobrança Pix %s sem estado terminal confirmado (%s); '
+        'o pedido permanecerá ativo.',
+        payment_id,
+        status_cancelado or 'ausente',
+    )
+    return None
+
+
+def expirar_pedidos_nao_pagos(pedido_id=None, limite=1, force=False):
+    agora = datetime.utcnow()
+    cache = current_app.extensions.setdefault(
+        'pix_expiration_sweeper',
+        {'last_run': 0.0, 'last_attempts': {}, 'lock': threading.Lock()},
+    )
+    if pedido_id is None and not force:
+        with cache['lock']:
+            if time.monotonic() - cache['last_run'] < 120:
+                return 0
+            cache['last_run'] = time.monotonic()
+    elif pedido_id is not None and not force:
+        with cache['lock']:
+            agora_monotonico = time.monotonic()
+            ultimo_tentativa = cache['last_attempts'].get(pedido_id, 0)
+            if agora_monotonico - ultimo_tentativa < 60:
+                return 0
+            cache['last_attempts'][pedido_id] = agora_monotonico
+
+    consulta = Pedido.query.filter(
+        Pedido.status == 'PAGAMENTO',
+        Pedido.forma_pagamento == 'MERCADO_PAGO',
+        Pedido.payment_id.isnot(None),
+        Pedido.pix_ativo.is_(True),
+        Pedido.pix_expira_em.isnot(None),
+        Pedido.pix_expira_em <= agora,
+    )
+    if pedido_id is not None:
+        consulta = consulta.filter(Pedido.id == pedido_id)
+    pedidos_expirados = consulta.order_by(Pedido.pix_expira_em.asc(), Pedido.id.asc()).limit(
+        max(1, min(int(limite), 5))
+    ).all()
+
+    expirados = 0
+    for pedido_candidato in pedidos_expirados:
+        estado_remoto = _cancelar_cobranca_pix_mercadopago(pedido_candidato.payment_id)
+        if not estado_remoto:
+            continue
+        if estado_remoto.get('status') == 'approved':
+            confirmar_pagamento_mercadopago(estado_remoto, pedido_candidato.payment_id)
+            with cache['lock']:
+                cache['last_attempts'].pop(pedido_candidato.id, None)
+            continue
+
+        try:
+            pedido = Pedido.query.filter_by(id=pedido_candidato.id).with_for_update().populate_existing().first()
+            if (
+                not pedido
+                or pedido.status in STATUS_PEDIDOS_PAGOS
+                or pedido.status != 'PAGAMENTO'
+                or pedido.forma_pagamento != 'MERCADO_PAGO'
+                or pedido.payment_id != pedido_candidato.payment_id
+                or not pedido.pix_ativo
+            ):
+                continue
+
+            itens = json.loads(pedido.itens or '[]')
+            if not isinstance(itens, list) or any(not isinstance(item, dict) for item in itens):
+                raise ValueError(f'Itens inválidos no pedido Pix {pedido.id}.')
+            for item in itens:
+                produto = db.session.get(Produto, item.get('id'))
+                if not produto:
+                    raise ValueError(
+                        f"Produto {item.get('id')} não encontrado no pedido Pix {pedido.id}."
+                    )
+                resultado = atualizar_estoque_variante(
+                    produto,
+                    item.get('cor'),
+                    item.get('tamanho'),
+                    int(item.get('quantidade') or 0),
+                    origem='PEDIDO',
+                    motivo='Devolução de estoque após expiração do Pix',
+                    pedido_id=pedido.id,
+                    usuario_id=pedido.usuario_id,
+                )
+                if resultado is None:
+                    raise ValueError(
+                        f"Variação indisponível no pedido Pix {pedido.id} "
+                        f"({item.get('cor')}, {item.get('tamanho')})."
+                    )
+
+            pedido.status = 'EXPIRADO'
+            pedido.pix_ativo = False
+            pedido.pix_expirado_em = agora
+            pedido.data_atualizacao = agora
+            db.session.commit()
+            expirados += 1
+            with cache['lock']:
+                cache['last_attempts'].pop(pedido.id, None)
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception(
+                'Falha ao expirar pedido Pix %s; o pedido e o estoque foram preservados.',
+                pedido_candidato.id,
+            )
+    return expirados
+
+
 def salvar_imagens_produto(produto, arquivos):
     arquivos_validos = validar_arquivos_imagem(arquivos)
     if not arquivos_validos:
@@ -925,7 +1188,7 @@ def registrar_alteracoes_estoque_variantes(produto, variantes_anteriores, varian
 
 def pedido_atual_do_usuario(usuario_id):
     pedido = Pedido.query.filter_by(usuario_id=usuario_id).order_by(Pedido.data_atualizacao.desc(), Pedido.id.desc()).first()
-    if pedido and pedido.status in {'ABERTO', 'PAGAMENTO', 'ABANDONADO', 'CANCELADO'}:
+    if pedido and pedido.status in {'ABERTO', 'PAGAMENTO', 'ABANDONADO', 'CANCELADO', 'EXPIRADO'}:
         return pedido
     return None
 
@@ -977,6 +1240,7 @@ def reativar_pedido_abandonado(pedido, itens, origem='PEDIDO'):
 @main_bp.route('/api/pedidos/<int:pedido_id>/recuperar', methods=['POST'])
 @login_required
 def api_recuperar_pedido(pedido_id):
+    expirar_pedidos_nao_pagos(pedido_id=pedido_id)
     pedido_original = db.session.get(Pedido, pedido_id)
     if not pedido_original or pedido_original.usuario_id != current_user.id:
         return jsonify({"sucesso": False, "mensagem": "Pedido não encontrado."}), 404
@@ -1140,6 +1404,31 @@ def api_recuperar_pedido(pedido_id):
         "carrinho": itens_recuperados,
     })
 
+
+@main_bp.route('/api/pedidos/<int:pedido_id>/pix/renovar', methods=['POST'])
+@login_required
+def api_renovar_pix_expirado(pedido_id):
+    expirar_pedidos_nao_pagos(pedido_id=pedido_id)
+    pedido = db.session.get(Pedido, pedido_id)
+    if not pedido or pedido.usuario_id != current_user.id:
+        return jsonify({"sucesso": False, "mensagem": "Pedido não encontrado."}), 404
+    if pedido.status in STATUS_PEDIDOS_PAGOS:
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "Este pedido já foi pago. Não é necessário gerar outro Pix.",
+            "pagamento_confirmado": True,
+        }), 409
+    if (
+        pedido.status != 'EXPIRADO'
+        or pedido.forma_pagamento != 'MERCADO_PAGO'
+        or pedido.pix_ativo
+    ):
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "Este Pix ainda não expirou ou não pode ser renovado.",
+        }), 409
+    return api_recuperar_pedido(pedido_id)
+
 def ler_precos_formulario(form, prefixo=''):
     precos = {}
     for tamanho in ('p', 'm', 'g', 'gg'):
@@ -1262,6 +1551,7 @@ def produtos_destaque_vitrine(categoria=None):
 @main_bp.route('/')
 def index():
     limpar_carrinhos_abandonados()
+    expirar_pedidos_nao_pagos()
     
     nova_visita = Visita(ip=request.remote_addr)
     db.session.add(nova_visita)
@@ -1785,20 +2075,50 @@ def api_admin_admins():
 @main_bp.route('/api/admin/pedidos')
 @role_required('admin', 'vendedora')
 def api_admin_pedidos():
-    if not session.get('admin_logado'): return jsonify([])
     inicio, fim_exclusivo, erro_periodo = limites_periodo_requisicao()
     if erro_periodo:
         return jsonify({"sucesso": False, "mensagem": erro_periodo}), 400
     limpar_carrinhos_abandonados()
     limpar_carrinhos_visitantes_expirados()
-    
-    pedidos = Pedido.query.options(joinedload(Pedido.usuario)).order_by(Pedido.id.asc()).all()
-    referencias_visitantes = {
-        carrinho_visitante.pedido_id: f'V-{carrinho_visitante.id:04d}'
-        for carrinho_visitante in CarrinhoVisitante.query.filter(
-            CarrinhoVisitante.pedido_id.isnot(None)
-        ).all()
-    }
+
+    chave_cache = ('pedidos', inicio, fim_exclusivo)
+    dados_cache = _get_admin_panel_cache(chave_cache)
+    if dados_cache is not None:
+        resposta = jsonify(dados_cache)
+        resposta.headers['Cache-Control'] = 'private, no-store'
+        return resposta
+
+    pedidos = Pedido.query.options(
+        load_only(
+            Pedido.id,
+            Pedido.usuario_id,
+            Pedido.numero_separacao,
+            Pedido.criado_em,
+            Pedido.nome_cliente,
+            Pedido.observacao,
+            Pedido.endereco,
+            Pedido.frete_tipo,
+            Pedido.status,
+            Pedido.forma_pagamento,
+            Pedido.itens,
+            Pedido.valor_total,
+            Pedido.frete_estimado,
+            Pedido.ultima_atividade_cliente_em,
+            Pedido.data_atualizacao,
+            Pedido.data_pagamento,
+            Pedido.payment_id,
+        ),
+        joinedload(Pedido.usuario).load_only(Usuario.id, Usuario.nome, Usuario.whatsapp),
+    ).order_by(Pedido.id.asc()).all()
+    ids_pedidos = [pedido.id for pedido in pedidos]
+    referencias_visitantes = {}
+    if ids_pedidos:
+        referencias_visitantes = {
+            carrinho_visitante.pedido_id: f'V-{carrinho_visitante.id:04d}'
+            for carrinho_visitante in CarrinhoVisitante.query.filter(
+                CarrinhoVisitante.pedido_id.in_(ids_pedidos)
+            ).all()
+        }
     numeros_pedidos_pagos = {
         pedido.id: numero
         for numero, pedido in enumerate(
@@ -1809,39 +2129,65 @@ def api_admin_pedidos():
             start=1,
         )
     }
-    ids_produtos = {
-        int(item['id'])
-        for pedido in pedidos
-        if pedido.itens and pedido.itens != '[]'
-        for item in json.loads(pedido.itens)
-        if isinstance(item.get('id'), (int, str)) and str(item['id']).isdigit()
-    }
-    produtos = Produto.query.options(selectinload(Produto.imagens)).filter(Produto.id.in_(ids_produtos)).all() if ids_produtos else []
+    itens_por_pedido = {}
+    ids_produtos = set()
+    for pedido in pedidos:
+        itens = json.loads(pedido.itens or '[]')
+        itens_por_pedido[pedido.id] = itens
+        ids_produtos.update(
+            int(item['id'])
+            for item in itens
+            if isinstance(item.get('id'), (int, str)) and str(item['id']).isdigit()
+        )
+
+    produtos = Produto.query.options(
+        load_only(Produto.id, Produto.codigo, Produto.imagem_url),
+    ).filter(Produto.id.in_(ids_produtos)).all() if ids_produtos else []
     produtos_por_id = {produto.id: produto for produto in produtos}
+    ids_produtos_sem_imagem = [
+        produto.id for produto in produtos if not produto.imagem_url
+    ]
+    imagens_produtos = {}
+    if ids_produtos_sem_imagem:
+        for produto_id, imagem_url in db.session.query(
+            ProdutoImagem.produto_id,
+            ProdutoImagem.imagem_url,
+        ).filter(
+            ProdutoImagem.produto_id.in_(ids_produtos_sem_imagem)
+        ).order_by(ProdutoImagem.produto_id, ProdutoImagem.ordem).all():
+            imagens_produtos.setdefault(produto_id, imagem_url)
+
     resultado = []
     agora_atividade = datetime.utcnow()
     totais_corrigidos = False
     for p in pedidos:
         valor_total_anterior = p.valor_total
-        subtotal, total_pedido = recalcular_total_pedido(p)
+        itens_pedido = itens_por_pedido[p.id]
+        subtotal, total_pedido = recalcular_total_pedido(p, itens_pedido)
+        p.valor_total = subtotal
         totais_corrigidos = totais_corrigidos or valor_total_anterior != subtotal
         itens_enriquecidos = []
-        if p.itens and p.itens != '[]':
-            for item in json.loads(p.itens):
-                id_produto = item.get('id')
-                prod = produtos_por_id.get(int(id_produto)) if str(id_produto).isdigit() else None
-                item['codigo'] = prod.codigo if prod else item.get('codigo') or item.get('referencia') or '-'
-                item['referencia'] = item['codigo']
-                imagem_produto = (prod.imagem_url or (prod.imagens[0].imagem_url if prod.imagens else '')) if prod else ''
-                if imagem_produto:
-                    base_imagem, extensao_imagem = os.path.splitext(imagem_produto)
-                    imagem_preview = imagem_produto if extensao_imagem.lower() == '.gif' else f'{base_imagem}.thumb.webp'
-                    if not imagem_disponivel(imagem_preview):
-                        imagem_preview = imagem_produto
-                    item['imagem_url'] = url_for('static', filename=imagem_preview) if imagem_disponivel(imagem_preview) else ''
-                else:
-                    item['imagem_url'] = ''
-                itens_enriquecidos.append(item)
+        for item in itens_pedido:
+            id_produto = item.get('id')
+            prod = produtos_por_id.get(int(id_produto)) if str(id_produto).isdigit() else None
+            item['codigo'] = prod.codigo if prod else item.get('codigo') or item.get('referencia') or '-'
+            item['referencia'] = item['codigo']
+            imagem_produto = (
+                (prod.imagem_url or imagens_produtos.get(prod.id, ''))
+                if prod else ''
+            )
+            if imagem_produto:
+                base_imagem, extensao_imagem = os.path.splitext(imagem_produto)
+                imagem_preview = imagem_produto if extensao_imagem.lower() == '.gif' else f'{base_imagem}.thumb.webp'
+                if not imagem_disponivel(imagem_preview):
+                    imagem_preview = imagem_produto
+                item['imagem_url'] = (
+                    url_for('static', filename=imagem_preview)
+                    if imagem_disponivel(imagem_preview) else ''
+                )
+            else:
+                item['imagem_url'] = ''
+            itens_enriquecidos.append(item)
 
         if p.status == 'ABERTO' and not itens_enriquecidos:
             continue
@@ -1914,6 +2260,7 @@ def api_admin_pedidos():
                 "mensagem": "Não foi possível atualizar os totais dos pedidos.",
             }), 500
 
+    _set_admin_panel_cache(chave_cache, resultado)
     resposta = jsonify(resultado)
     resposta.headers['Cache-Control'] = 'private, no-store'
     return resposta
@@ -3643,88 +3990,175 @@ def api_admin_excluir_produto(id):
         return jsonify({"sucesso": False, "mensagem": str(e)})
 
 @main_bp.route('/api/admin/dashboard')
+@role_required('admin')
 def api_admin_dashboard():
-    if not session.get('admin_logado'): return jsonify({})
     inicio, fim_exclusivo, erro_periodo = limites_periodo_requisicao()
     if erro_periodo:
         return jsonify({"sucesso": False, "mensagem": erro_periodo}), 400
     limpar_carrinhos_abandonados()
-    
-    if inicio is not None and fim_exclusivo is not None:
-        data_pagamento_referencia = db.func.coalesce(
-            Pedido.data_pagamento,
-            Pedido.data_atualizacao,
-        )
-        pedidos_relevantes = or_(
-            Pedido.status.in_(('ABERTO', 'PAGAMENTO')),
-            and_(
-                Pedido.status.in_(STATUS_PEDIDOS_PAGOS),
-                data_pagamento_referencia >= inicio,
-                data_pagamento_referencia < fim_exclusivo,
+
+    chave_cache = ('dashboard', inicio, fim_exclusivo)
+    dados_cache = _get_admin_panel_cache(chave_cache)
+    if dados_cache is not None:
+        resposta = jsonify(dados_cache)
+        resposta.headers['Cache-Control'] = 'private, no-store'
+        return resposta
+
+    referencia_pagamento = db.func.coalesce(
+        Pedido.data_pagamento,
+        Pedido.data_atualizacao,
+    )
+    condicoes_periodo_pagamento = []
+    condicoes_periodo_abertos = []
+    condicoes_periodo_abandono = []
+    if inicio is not None:
+        condicoes_periodo_pagamento.append(referencia_pagamento >= inicio)
+        condicoes_periodo_abertos.append(Pedido.data_atualizacao >= inicio)
+        condicoes_periodo_abandono.append(Pedido.data_atualizacao >= inicio)
+    if fim_exclusivo is not None:
+        condicoes_periodo_pagamento.append(referencia_pagamento < fim_exclusivo)
+        condicoes_periodo_abertos.append(Pedido.data_atualizacao < fim_exclusivo)
+        condicoes_periodo_abandono.append(Pedido.data_atualizacao < fim_exclusivo)
+
+    filtro_pagamentos = and_(
+        Pedido.status.in_(STATUS_PEDIDOS_PAGOS),
+        *condicoes_periodo_pagamento,
+    )
+    filtro_abertos = Pedido.status.in_(('ABERTO', 'PAGAMENTO'))
+    filtro_abertos_periodo = and_(filtro_abertos, *condicoes_periodo_abertos)
+    filtro_abandonos = and_(
+        Pedido.status == 'ABANDONADO',
+        *condicoes_periodo_abandono,
+    )
+    estatisticas = db.session.query(
+        db.func.coalesce(
+            db.func.sum(case((filtro_pagamentos, Pedido.valor_total), else_=0)),
+            0,
+        ),
+        db.func.sum(case((filtro_pagamentos, 1), else_=0)),
+        db.func.sum(case((filtro_abandonos, 1), else_=0)),
+        db.func.coalesce(
+            db.func.sum(case((filtro_abandonos, Pedido.valor_total), else_=0)),
+            0,
+        ),
+        db.func.sum(case((filtro_abertos, 1), else_=0)),
+        db.func.sum(case((filtro_abertos_periodo, 1), else_=0)),
+    ).filter(
+        Pedido.status.in_(('ABERTO', 'PAGAMENTO', *STATUS_PEDIDOS_PAGOS, 'ABANDONADO'))
+    ).one()
+    fat, qtd_vendas, abandonos, valor_perdido, abertos, abertos_periodo = estatisticas
+    fat = float(fat or 0)
+    qtd_vendas = int(qtd_vendas or 0)
+    abandonos = int(abandonos or 0)
+    valor_perdido = float(valor_perdido or 0)
+    abertos = int(abertos or 0)
+    abertos_periodo = int(abertos_periodo or 0)
+
+    clientes_compras = {
+        nome: quantidade
+        for nome, quantidade in db.session.query(
+            db.func.coalesce(Usuario.nome, 'Cliente não identificado'),
+            db.func.count(Pedido.id),
+        ).outerjoin(
+            Usuario,
+            Usuario.id == Pedido.usuario_id,
+        ).filter(
+            filtro_pagamentos,
+        ).group_by(
+            db.func.coalesce(Usuario.nome, 'Cliente não identificado'),
+        ).all()
+    }
+    fretes = {
+        tipo: quantidade
+        for tipo, quantidade in db.session.query(
+            db.func.coalesce(
+                db.func.nullif(Pedido.frete_tipo, ''),
+                'Não Selecionado',
             ),
-            and_(
-                Pedido.status == 'ABANDONADO',
-                Pedido.data_atualizacao >= inicio,
-                Pedido.data_atualizacao < fim_exclusivo,
+            db.func.count(Pedido.id),
+        ).filter(
+            filtro_pagamentos,
+        ).group_by(
+            db.func.coalesce(
+                db.func.nullif(Pedido.frete_tipo, ''),
+                'Não Selecionado',
             ),
-        )
-    else:
-        pedidos_relevantes = Pedido.status.in_(
-            ('ABERTO', 'PAGAMENTO', *STATUS_PEDIDOS_PAGOS, 'ABANDONADO')
-        )
-    pedidos = Pedido.query.options(
-        joinedload(Pedido.usuario),
-    ).filter(pedidos_relevantes).all()
+        ).all()
+    }
+    itens_vendidos = db.session.query(Pedido.id, Pedido.itens).filter(
+        filtro_pagamentos,
+    ).order_by(Pedido.id.asc()).all()
+    pecas = 0
+    produtos_vendidos = {}
+    for _, itens_json in itens_vendidos:
+        if itens_json and itens_json != '[]':
+            for item in json.loads(itens_json):
+                pecas += item['quantidade']
+                nome_base = item['nome']
+                produtos_vendidos[nome_base] = (
+                    produtos_vendidos.get(nome_base, 0) + item['quantidade']
+                )
+
+    produtos_estoque = Produto.query.options(load_only(
+        Produto.id,
+        Produto.preco,
+        Produto.preco_p,
+        Produto.preco_m,
+        Produto.preco_g,
+        Produto.preco_gg,
+        Produto.grade,
+        Produto.variantes,
+        Produto.estoque_p,
+        Produto.estoque_m,
+        Produto.estoque_g,
+        Produto.estoque_gg,
+    )).all()
     total_financeiro_estoque = round(sum(
         max(0, int(tamanho.get('estoque') or 0)) * float(tamanho['preco'])
-        for produto in Produto.query.all()
+        for produto in produtos_estoque
         for variante in variantes_do_produto(produto)
         for tamanho in variante.get('tamanhos', [])
     ), 2)
-    fat = 0; qtd_vendas = 0; pecas = 0; abandonos = 0; abertos = 0; abertos_periodo = 0; fretes = {}; valor_perdido = 0
-    produtos_vendidos = {}
-    clientes_compras = {}
 
-    for p in pedidos:
-        no_periodo = data_dentro_periodo(data_referencia_pedido(p), inicio, fim_exclusivo)
-        if p.status in ['ABERTO', 'PAGAMENTO']:
-            abertos += 1
-            if no_periodo:
-                abertos_periodo += 1
-        if not no_periodo:
-            continue
-        if p.status in STATUS_PEDIDOS_PAGOS:
-            fat += p.valor_total
-            qtd_vendas += 1
-            nome_cliente = p.usuario.nome if p.usuario else 'Cliente não identificado'
-            clientes_compras[nome_cliente] = clientes_compras.get(nome_cliente, 0) + 1
-            if p.itens and p.itens != '[]':
-                for item in json.loads(p.itens):
-                    pecas += item['quantidade']
-                    nome_base = item['nome']
-                    produtos_vendidos[nome_base] = produtos_vendidos.get(nome_base, 0) + item['quantidade']
-            tipo_f = p.frete_tipo or 'Não Selecionado'
-            fretes[tipo_f] = fretes.get(tipo_f, 0) + 1
-        elif p.status == 'ABANDONADO': 
-            abandonos += 1
-            valor_perdido += p.valor_total
-            
     total_iniciados = abandonos + abertos_periodo + qtd_vendas
     taxa_abandono = (abandonos / total_iniciados * 100) if total_iniciados > 0 else 0
     ticket_medio = (fat / qtd_vendas) if qtd_vendas > 0 else 0
     top_produtos = sorted(produtos_vendidos.items(), key=lambda x: x[1], reverse=True)[:5]
     top_clientes = sorted(clientes_compras.items(), key=lambda x: x[1], reverse=True)[:5]
-    
-    prod_risco = Produto.query.filter(or_(Produto.estoque_p <= 5, Produto.estoque_m <= 5, Produto.estoque_g <= 5, Produto.estoque_gg <= 5)).all()
-    risco_ruptura = [{"nome": pr.nome, "estoque": f"P:{pr.estoque_p} M:{pr.estoque_m} G:{pr.estoque_g} GG:{pr.estoque_gg}"} for pr in prod_risco]
 
-    return jsonify({
+    prod_risco = db.session.query(
+        Produto.nome,
+        Produto.estoque_p,
+        Produto.estoque_m,
+        Produto.estoque_g,
+        Produto.estoque_gg,
+    ).filter(
+        or_(
+            Produto.estoque_p <= 5,
+            Produto.estoque_m <= 5,
+            Produto.estoque_g <= 5,
+            Produto.estoque_gg <= 5,
+        )
+    ).all()
+    risco_ruptura = [
+        {
+            "nome": nome,
+            "estoque": f"P:{estoque_p} M:{estoque_m} G:{estoque_g} GG:{estoque_gg}",
+        }
+        for nome, estoque_p, estoque_m, estoque_g, estoque_gg in prod_risco
+    ]
+
+    dados = {
         "kpis": {"faturamento": fat, "ticket_medio": ticket_medio, "pecas_vendidas": pecas, "taxa_abandono": taxa_abandono, "valor_perdido": valor_perdido, "total_financeiro_estoque": total_financeiro_estoque},
         "graficos": {"produtos_labels": [x[0][:15]+"..." for x in top_produtos], "produtos_data": [x[1] for x in top_produtos], "clientes_labels": [x[0][:18]+"..." for x in top_clientes], "clientes_data": [x[1] for x in top_clientes], "fretes_labels": list(fretes.keys()), "fretes_data": list(fretes.values())},
         "periodo": {"inicio": inicio.date().isoformat() if inicio else None, "fim": (fim_exclusivo - timedelta(days=1)).date().isoformat() if fim_exclusivo else None},
         "atuais": {"pedidos_abertos": abertos},
         "risco_ruptura": risco_ruptura
-    })
+    }
+    _set_admin_panel_cache(chave_cache, dados)
+    resposta = jsonify(dados)
+    resposta.headers['Cache-Control'] = 'private, no-store'
+    return resposta
 
 @main_bp.route('/api/admin/relatorios')
 def api_admin_relatorios():
@@ -4723,6 +5157,7 @@ def sync_carrinho():
 @login_required
 def api_carrinho():
     limpar_carrinhos_abandonados()
+    expirar_pedidos_nao_pagos()
     pedido = pedido_atual_do_usuario(current_user.id)
     if not pedido or not pedido.itens or pedido.itens == '[]':
         return jsonify({"sucesso": True, "pedido_id": None, "carrinho": [], "frete": 0, "frete_tipo": 'Não selecionado', "endereco": '', "status": None})
@@ -4843,6 +5278,15 @@ def resposta_checkout_do_pedido(pedido):
 def checkout_pagamento():
     if not compras_ativas():
         return jsonify({"sucesso": False, "mensagem": "As compras estão temporariamente pausadas. Tente novamente mais tarde."}), 409
+    pedido_pix_expirado = Pedido.query.filter(
+        Pedido.usuario_id == current_user.id,
+        Pedido.status == 'PAGAMENTO',
+        Pedido.forma_pagamento == 'MERCADO_PAGO',
+        Pedido.pix_ativo.is_(True),
+        Pedido.pix_expira_em <= datetime.utcnow(),
+    ).order_by(Pedido.pix_expira_em.asc()).first()
+    if pedido_pix_expirado:
+        expirar_pedidos_nao_pagos(pedido_id=pedido_pix_expirado.id)
     dados = request.get_json(silent=True) or {}
     idempotency_key = request.headers.get('Idempotency-Key') or dados.get('idempotency_key')
     if idempotency_key is not None:
@@ -4855,6 +5299,30 @@ def checkout_pagamento():
         ).first()
         if registro_existente:
             if registro_existente.resposta_json:
+                pedido_id_registrado = registro_existente.pedido_id
+                pedido_registrado = db.session.get(Pedido, pedido_id_registrado)
+                if pedido_registrado and pedido_registrado.status in STATUS_PEDIDOS_PAGOS:
+                    return jsonify({
+                        "sucesso": True,
+                        "pagamento_confirmado": True,
+                        "pedido_id": pedido_registrado.id,
+                        "status": pedido_registrado.status,
+                    })
+                if (
+                    pedido_registrado
+                    and pedido_registrado.forma_pagamento == 'MERCADO_PAGO'
+                    and (
+                        pedido_registrado.status == 'EXPIRADO'
+                        or not pedido_registrado.pix_ativo
+                        or pedido_prazo_pagamento_expirado(pedido_registrado)
+                    )
+                ):
+                    return jsonify({
+                        "sucesso": False,
+                        "mensagem": "Este QR Code Pix expirou. Recupere o pedido para gerar uma nova cobrança.",
+                        "pix_expirado": True,
+                        "pedido_id": pedido_registrado.id,
+                    }), 410
                 return (
                     jsonify(json.loads(registro_existente.resposta_json)),
                     registro_existente.resposta_status or 200,
@@ -4867,6 +5335,15 @@ def checkout_pagamento():
     limpar_carrinhos_abandonados()
     pedido = pedido_atual_do_usuario(current_user.id)
     if pedido and pedido.status == 'PAGAMENTO' and pedido.payment_id:
+        if (
+            not pedido.pix_ativo
+            or pedido_prazo_pagamento_expirado(pedido)
+        ):
+            return jsonify({
+                "sucesso": False,
+                "mensagem": "A validade deste Pix está sendo confirmada. Aguarde alguns instantes antes de tentar novamente.",
+                "pedido_id": pedido.id,
+            }), 409
         resposta_existente = resposta_checkout_do_pedido(pedido)
         if resposta_existente:
             return resposta_existente
@@ -5064,6 +5541,12 @@ def checkout_pagamento():
     pedido.forma_pagamento = 'MERCADO_PAGO'
     pedido.data_atualizacao = datetime.utcnow()
     pedido.ultima_atividade_cliente_em = pedido.data_atualizacao
+    pedido.pix_expira_em = pedido.data_atualizacao + timedelta(
+        minutes=current_app.config['PIX_EXPIRACAO_MINUTOS']
+    )
+    pedido.pix_expirado_em = None
+    pedido.pix_ativo = True
+    pedido.ultima_atividade_cliente_em = pedido.data_atualizacao
     db.session.commit()
 
     email_pagador = current_user.email
@@ -5074,7 +5557,9 @@ def checkout_pagamento():
         'description': f'Pedido Leyly #{pedido.id}',
         'payment_method_id': 'pix',
         'external_reference': str(pedido.id),
-        'date_of_expiration': prazo_pagamento_pedido(pedido).astimezone(FUSO_RECIFE).isoformat(timespec='milliseconds'),
+        'date_of_expiration': pedido.pix_expira_em.replace(tzinfo=FUSO_UTC).astimezone(
+            FUSO_RECIFE
+        ).isoformat(timespec='milliseconds'),
         'payer': {
             'email': email_pagador,
             'first_name': current_user.nome,
@@ -5142,6 +5627,12 @@ def checkout_pagamento():
         "payment_id": dados_mp.get('id'),
         "qr_code": codigo_pix,
         "qr_code_base64": imagem_pix,
+        "pix_ativo": True,
+        "pix_expira_em": pedido.pix_expira_em.replace(tzinfo=FUSO_UTC).isoformat(),
+        "pix_expiracao_segundos": max(
+            0,
+            int((pedido.pix_expira_em - datetime.utcnow()).total_seconds()),
+        ),
     })
 
 
@@ -5279,8 +5770,14 @@ def pedido_retorno(pedido_id):
     pedido = db.session.get(Pedido, pedido_id)
     if not pedido or pedido.usuario_id != current_user.id:
         return jsonify({"sucesso": False, "mensagem": "Pedido não encontrado."}), 404
+    expirar_pedidos_nao_pagos(pedido_id=pedido_id)
+    pedido = db.session.get(Pedido, pedido_id)
 
-    if pedido.status in {'ABERTO', 'PAGAMENTO', 'ABANDONADO'} and pedido_prazo_pagamento_expirado(pedido):
+    if (
+        pedido.status in {'ABERTO', 'PAGAMENTO', 'ABANDONADO'}
+        and pedido_prazo_pagamento_expirado(pedido)
+        and not pedido.pix_ativo
+    ):
         flash('Este link de pagamento expirou após 45 minutos sem atividade. Volte à loja para iniciar um novo pedido.')
         return redirect(url_for('main.index'))
 
@@ -5315,10 +5812,16 @@ def api_resumo_pedido(pedido_id):
     pedido = db.session.get(Pedido, pedido_id)
     if not pedido or pedido.usuario_id != current_user.id:
         return jsonify({"sucesso": False, "mensagem": "Pedido não encontrado."}), 404
+    expirar_pedidos_nao_pagos(pedido_id=pedido_id)
+    pedido = db.session.get(Pedido, pedido_id)
 
     status = (
         'EXPIRADO'
-        if pedido.status in {'ABERTO', 'PAGAMENTO', 'ABANDONADO'} and pedido_prazo_pagamento_expirado(pedido)
+        if (
+            pedido.status in {'ABERTO', 'PAGAMENTO', 'ABANDONADO'}
+            and pedido_prazo_pagamento_expirado(pedido)
+            and not pedido.pix_ativo
+        )
         else pedido.status
     )
     pagamento_confirmado = pedido.status in STATUS_PEDIDOS_PAGOS
@@ -5331,6 +5834,11 @@ def api_resumo_pedido(pedido_id):
             'sucesso': True,
             'status': status,
             'url_whatsapp': None,
+            'pix_ativo': pedido.pix_ativo,
+            'pix_expira_em': (
+                pedido.pix_expira_em.replace(tzinfo=FUSO_UTC).isoformat()
+                if pedido.pix_expira_em else None
+            ),
         })
         resposta.headers['Cache-Control'] = 'no-store'
         return resposta
@@ -5350,6 +5858,11 @@ def api_resumo_pedido(pedido_id):
         'sucesso': True,
         'status': status,
         'url_whatsapp': url_whatsapp,
+        'pix_ativo': pedido.pix_ativo,
+        'pix_expira_em': (
+            pedido.pix_expira_em.replace(tzinfo=FUSO_UTC).isoformat()
+            if pedido.pix_expira_em else None
+        ),
     }
     if pedido.status in STATUS_PEDIDOS_PAGOS:
         mensagem_whatsapp = mensagem_whatsapp_resumo_pedido(pedido, itens, subtotal, frete, total)
@@ -5400,7 +5913,7 @@ def confirmar_pagamento_mercadopago(pagamento, payment_id):
         return False
 
     referencia_externa = str(pagamento.get('external_reference') or '').strip()
-    pedido = Pedido.query.filter_by(payment_id=payment_id).first()
+    pedido = Pedido.query.filter_by(payment_id=payment_id).with_for_update().populate_existing().first()
     if pedido and referencia_externa.isdecimal() and int(referencia_externa) != pedido.id:
         current_app.logger.error(
             'Referência externa %s não corresponde ao pedido %s do payment_id %s.',
@@ -5417,9 +5930,16 @@ def confirmar_pagamento_mercadopago(pagamento, payment_id):
             payment_id,
         )
         return False
+    if pedido.payment_id and pedido.payment_id != payment_id:
+        current_app.logger.error(
+            'Pagamento aprovado %s não corresponde ao payment_id atual do pedido %s.',
+            payment_id,
+            pedido.id,
+        )
+        return False
     if pedido.status in STATUS_PEDIDOS_PAGOS:
         return True
-    if pedido.status not in {'ABERTO', 'PAGAMENTO', 'PENDENTE'}:
+    if pedido.status not in {'ABERTO', 'PAGAMENTO', 'PENDENTE', 'EXPIRADO', 'CANCELADO'}:
         current_app.logger.warning(
             'Pagamento aprovado %s ignorado: pedido %s está em %s.',
             payment_id,
@@ -5463,10 +5983,47 @@ def confirmar_pagamento_mercadopago(pagamento, payment_id):
         )
         return False
 
+    if pedido.status == 'EXPIRADO' and pedido.pix_expirado_em is not None:
+        try:
+            with db.session.begin_nested():
+                itens_expirados = json.loads(pedido.itens or '[]')
+                if not isinstance(itens_expirados, list):
+                    raise ValueError(f'Itens inválidos no pedido Pix {pedido.id}.')
+                for item in itens_expirados:
+                    if not isinstance(item, dict):
+                        raise ValueError(f'Item inválido no pedido Pix {pedido.id}.')
+                    produto = db.session.get(Produto, item.get('id'))
+                    if not produto:
+                        raise ValueError(
+                            f"Produto {item.get('id')} não encontrado no pedido Pix {pedido.id}."
+                        )
+                    resultado = atualizar_estoque_variante(
+                        produto,
+                        item.get('cor'),
+                        item.get('tamanho'),
+                        -int(item.get('quantidade') or 0),
+                        origem='PEDIDO',
+                        motivo='Reserva refeita após confirmação tardia do Pix',
+                        pedido_id=pedido.id,
+                        usuario_id=pedido.usuario_id,
+                    )
+                    if resultado is None:
+                        raise ValueError(
+                            f"Variação indisponível no pedido Pix {pedido.id} "
+                            f"({item.get('cor')}, {item.get('tamanho')})."
+                        )
+        except Exception:
+            current_app.logger.exception(
+                'Não foi possível refazer a reserva de estoque do pedido Pix %s '
+                'aprovado após expiração; o pagamento será confirmado.',
+                pedido.id,
+            )
+
     agora = datetime.utcnow()
     pedido.payment_id = payment_id
     pedido.status = 'PAGO'
     pedido.forma_pagamento = 'MERCADO_PAGO'
+    pedido.pix_ativo = False
     pedido.data_atualizacao = agora
     pedido.data_pagamento = agora
     garantir_numero_separacao(pedido)

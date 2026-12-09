@@ -96,10 +96,19 @@
                 {% else %}
                     Aguardando a confirmação do pagamento pelo Mercado Pago.
                 {% endif %}
+            {% elif pedido.status == 'EXPIRADO' and pedido.forma_pagamento == 'MERCADO_PAGO' %}
+                Este QR Code Pix expirou por falta de confirmação de pagamento.
             {% else %}
                 Pedido recebido. Status atual: {{ pedido.status }}.
             {% endif %}
         </p>
+        {% if pedido.pix_ativo and pedido.pix_expira_em %}
+        <p id="pixExpirationCountdown" role="timer" aria-live="off"></p>
+        {% endif %}
+        {% if pedido.forma_pagamento == 'MERCADO_PAGO' and pedido.status not in ['PAGO', 'SEPARACAO', 'ENVIADO', 'CONCLUIDO'] %}
+        <button id="renovarPixPedido" type="button" class="recuperar-pedido-button esconder-na-impressao"{% if pedido.status != 'EXPIRADO' %} hidden{% endif %}>Gerar novo Pix</button>
+        <p id="renovarPixFeedback" class="whatsapp-note" role="status" aria-live="polite"></p>
+        {% endif %}
 
         <h2>Itens do pedido</h2>
         <ul class="items">
@@ -163,6 +172,32 @@
             const indisponivel = document.getElementById('whatsappUnavailable');
             const recuperar = document.getElementById('recuperarPedido');
             const recuperarFeedback = document.getElementById('recuperarPedidoFeedback');
+            const renovarPix = document.getElementById('renovarPixPedido');
+            const renovarPixFeedback = document.getElementById('renovarPixFeedback');
+            renovarPix?.addEventListener('click', async () => {
+                renovarPix.disabled = true;
+                renovarPix.textContent = 'Preparando novo Pix...';
+                renovarPixFeedback.textContent = '';
+                try {
+                    const resposta = await fetch('/api/pedidos/{{ pedido.id }}/pix/renovar', {
+                        method: 'POST',
+                        headers: { Accept: 'application/json' },
+                    });
+                    const dados = await resposta.json();
+                    if (!resposta.ok || !dados.sucesso) {
+                        if (dados.pagamento_confirmado) {
+                            window.location.reload();
+                            return;
+                        }
+                        throw new Error(dados.mensagem || 'Não foi possível gerar um novo Pix.');
+                    }
+                    window.location.assign('/?abrir_carrinho=1&renovar_pix=1');
+                } catch (erro) {
+                    renovarPixFeedback.textContent = erro.message;
+                    renovarPix.disabled = false;
+                    renovarPix.textContent = 'Tentar gerar novo Pix';
+                }
+            });
             recuperar?.addEventListener('click', async () => {
                 recuperar.disabled = true;
                 recuperar.textContent = 'Recuperando pedido...';
@@ -186,6 +221,24 @@
             });
             const cartaoAguardandoDecisao = {{ 'true' if pedido.forma_pagamento == 'CARTAO_WHATSAPP' and pedido.status == 'ABANDONADO' else 'false' }};
             if (!status || !botao) return;
+            const pixExpiraEm = {{ pedido.pix_expira_em.isoformat()|tojson if pedido.pix_expira_em else 'null' }};
+            const pixCountdown = document.getElementById('pixExpirationCountdown');
+            if (pixExpiraEm && pixCountdown) {
+                const atualizarContagemPix = () => {
+                    const segundos = Math.max(0, Math.ceil((Date.parse(pixExpiraEm + (pixExpiraEm.endsWith('Z') ? '' : 'Z')) - Date.now()) / 1000));
+                    if (segundos <= 0) {
+                        pixCountdown.textContent = '';
+                        status.textContent = 'Este QR Code Pix expirou por falta de confirmação de pagamento.';
+                        if (renovarPix) renovarPix.hidden = false;
+                        return;
+                    }
+                    pixCountdown.textContent = `QR Code válido por ${String(Math.floor(segundos / 60)).padStart(2, '0')}:${String(segundos % 60).padStart(2, '0')}`;
+                };
+                atualizarContagemPix();
+                if (Date.parse(pixExpiraEm + (pixExpiraEm.endsWith('Z') ? '' : 'Z')) > Date.now()) {
+                    window.setInterval(atualizarContagemPix, 1000);
+                }
+            }
             const abrirAutomaticamente = botao.dataset.abrirAutomaticamente === 'true';
             if (abrirAutomaticamente) {
                 const urlAtual = new URL(window.location.href);
@@ -222,7 +275,8 @@
                         }
                         window.clearInterval(intervalo);
                     } else if (dados.status === 'EXPIRADO') {
-                        status.textContent = 'Este link de pagamento expirou após 45 minutos sem atividade. Volte à loja para iniciar um novo pedido.';
+                        status.textContent = 'Este QR Code Pix expirou por falta de confirmação de pagamento.';
+                        if (renovarPix) renovarPix.hidden = false;
                         window.clearInterval(intervalo);
                     } else if (!['PAGAMENTO', 'ABERTO', ...(cartaoAguardandoDecisao ? ['ABANDONADO'] : [])].includes(dados.status)) {
                         status.textContent = `Status atual do pedido: ${dados.status}.`;

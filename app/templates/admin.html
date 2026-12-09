@@ -87,6 +87,9 @@
         .kpi-title { font-size: 12px; font-weight: 600; color: var(--text-muted); }
         .kpi-icon { width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: #eff6ff; color: var(--brand-blue); }
         .kpi-value { font-size: 28px; font-weight: 800; color: var(--text-main); letter-spacing: -0.5px; }
+        .admin-skeleton { color: transparent !important; background: linear-gradient(90deg, #eef2f7 25%, #f8fafc 50%, #eef2f7 75%); background-size: 200% 100%; animation: admin-skeleton-shimmer 1.4s ease-in-out infinite; border-radius: 6px; }
+        @keyframes admin-skeleton-shimmer { to { background-position: -200% 0; } }
+        .admin-load-error { margin: 0 0 14px; padding: 10px 12px; border: 1px solid #fecaca; border-radius: 9px; background: #fef2f2; color: #b91c1c; font-size: 12px; }
         #page-dashboard { width: min(100%, 1680px); margin: 0 auto; }
         #page-dashboard .dashboard-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin: 25px 2px 12px; }
         #page-dashboard .dashboard-section-heading h2 { margin: 0; color: var(--text-main); font-size: 16px; font-weight: 800; letter-spacing: -.25px; }
@@ -783,7 +786,7 @@
 
     {% if tipo_acesso_admin != 'vendedora' %}
     <!-- PÁGINA 1: DASHBOARD -->
-    <div id="page-dashboard" class="page-section {{ 'active' if pagina_inicial == 'dashboard' else '' }}">
+    <div id="page-dashboard" class="page-section {{ 'active' if pagina_inicial == 'dashboard' else '' }}" aria-busy="true">
         <div class="period-filter-toolbar no-print" aria-label="Filtro de período do painel">
             <div class="period-filter-heading"><strong>Período</strong><small id="periodo-resumo-dashboard" aria-live="polite"></small></div>
             <div class="period-filter-presets" role="group" aria-label="Atalhos de período">
@@ -803,15 +806,16 @@
             <div><h2>Resumo da operação</h2><p>Indicadores do período selecionado</p></div>
         </div>
         <div class="row-kpis">
-            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Faturamento Real</span><div class="kpi-icon" style="background: #e0e7ff; color: #2563eb;">💰</div></div><div class="kpi-value blue" id="kpi-fat">R$ 0,00</div></div>
-            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Peças Vendidas</span><div class="kpi-icon" style="background: #f3f4f6; color: #475569;">👕</div></div><div class="kpi-value" id="kpi-pecas">0</div></div>
-            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Ticket Médio</span><div class="kpi-icon" style="background: #fce7f3; color: #4f46e5;">📊</div></div><div class="kpi-value" id="kpi-tm">R$ 0,00</div></div>
-            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Carrinhos Abertos no Período</span><div class="kpi-icon" style="background: #fffbeb; color: #d97706;">🛒</div></div><div class="kpi-value" id="kpi-abertos">0</div></div>
-            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Aguardando Pagamento no Período</span><div class="kpi-icon" style="background: #fef2f2; color: #dc2626;">⏳</div></div><div class="kpi-value" id="kpi-pagamento">0</div></div>
-            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Taxa de Abandono</span><div class="kpi-icon" style="background: #f1f5f9; color: #64748b;">📉</div></div><div class="kpi-value" id="kpi-abandono">0%</div></div>
-            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Valor Perdido</span><div class="kpi-icon" style="background: #fee2e2; color: #b91c1c;">⚠️</div></div><div class="kpi-value" id="kpi-perdido" style="color: var(--danger);">R$ 0,00</div></div>
-            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Valor Financeiro em Estoque</span><div class="kpi-icon" style="background: #dcfce7; color: #15803d;">📦</div></div><div class="kpi-value" id="kpi-estoque-valor">R$ 0,00</div></div>
+            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Faturamento Real</span><div class="kpi-icon" style="background: #e0e7ff; color: #2563eb;">💰</div></div><div class="kpi-value blue admin-skeleton" id="kpi-fat" aria-label="Carregando dados">R$ 0,00</div></div>
+            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Peças Vendidas</span><div class="kpi-icon" style="background: #f3f4f6; color: #475569;">👕</div></div><div class="kpi-value admin-skeleton" id="kpi-pecas" aria-label="Carregando dados">0</div></div>
+            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Ticket Médio</span><div class="kpi-icon" style="background: #fce7f3; color: #4f46e5;">📊</div></div><div class="kpi-value admin-skeleton" id="kpi-tm" aria-label="Carregando dados">R$ 0,00</div></div>
+            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Carrinhos Abertos no Período</span><div class="kpi-icon" style="background: #fffbeb; color: #d97706;">🛒</div></div><div class="kpi-value admin-skeleton" id="kpi-abertos" aria-label="Carregando dados">0</div></div>
+            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Aguardando Pagamento no Período</span><div class="kpi-icon" style="background: #fef2f2; color: #dc2626;">⏳</div></div><div class="kpi-value admin-skeleton" id="kpi-pagamento" aria-label="Carregando dados">0</div></div>
+            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Taxa de Abandono</span><div class="kpi-icon" style="background: #f1f5f9; color: #64748b;">📉</div></div><div class="kpi-value admin-skeleton" id="kpi-abandono" aria-label="Carregando dados">0%</div></div>
+            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Valor Perdido</span><div class="kpi-icon" style="background: #fee2e2; color: #b91c1c;">⚠️</div></div><div class="kpi-value admin-skeleton" id="kpi-perdido" style="color: var(--danger);" aria-label="Carregando dados">R$ 0,00</div></div>
+            <div class="kpi-card"><div class="kpi-header"><span class="kpi-title">Valor Financeiro em Estoque</span><div class="kpi-icon" style="background: #dcfce7; color: #15803d;">📦</div></div><div class="kpi-value admin-skeleton" id="kpi-estoque-valor" aria-label="Carregando dados">R$ 0,00</div></div>
         </div>
+        <div id="dashboard-load-error" class="admin-load-error" role="alert" hidden></div>
 
         <div class="dashboard-section-heading">
             <div><h2>Desempenho e atenção</h2><p>Logística, produtos, oportunidades e disponibilidade</p></div>
@@ -827,19 +831,19 @@
         <!-- Kanban Geral Automatizado no Dashboard -->
         <div class="dashboard-section-heading dashboard-kanban-heading"><div><h2>Esteira de pedidos</h2><p>Distribuição dos pedidos por etapa do fluxo</p></div></div>
         <div class="row-kanban" style="min-height: 400px;" id="dashboardKanban">
-            <div class="kanban-col"><div class="kanban-header"><span>🛒 Comprando</span> <span id="dash-count-ABERTO">(0)</span></div><div class="kanban-list" id="dash-col-ABERTO"></div></div>
-            <div class="kanban-col"><div class="kanban-header"><span>⏳ Aguard. Pgto</span> <span id="dash-count-PAGAMENTO">(0)</span></div><div class="kanban-list" id="dash-col-PAGAMENTO"></div></div>
-            <div class="kanban-col"><div class="kanban-header"><span>💳 AGUARD. CARTÃO</span> <span id="dash-count-CARTAO">(0)</span></div><div class="kanban-list" id="dash-col-CARTAO"></div></div>
-            <div class="kanban-col"><div class="kanban-header"><span>💵 Pago</span> <span id="dash-count-PAGO">(0)</span></div><div class="kanban-list" id="dash-col-PAGO"></div></div>
-            <div class="kanban-col"><div class="kanban-header"><span>📦 Separação</span> <span id="dash-count-SEPARACAO">(0)</span></div><div class="kanban-list" id="dash-col-SEPARACAO"></div></div>
-            <div class="kanban-col"><div class="kanban-header"><span>🚚 Enviado</span> <span id="dash-count-ENVIADO">(0)</span></div><div class="kanban-list" id="dash-col-ENVIADO"></div></div>
-            <div class="kanban-col"><div class="kanban-header"><span>✅ Concluído</span> <span id="dash-count-CONCLUIDO">(0)</span></div><div class="kanban-list" id="dash-col-CONCLUIDO"></div></div>
+            <div class="kanban-col"><div class="kanban-header"><span>🛒 Comprando</span> <span id="dash-count-ABERTO" class="admin-skeleton">(…)</span></div><div class="kanban-list" id="dash-col-ABERTO"></div></div>
+            <div class="kanban-col"><div class="kanban-header"><span>⏳ Aguard. Pgto</span> <span id="dash-count-PAGAMENTO" class="admin-skeleton">(…)</span></div><div class="kanban-list" id="dash-col-PAGAMENTO"></div></div>
+            <div class="kanban-col"><div class="kanban-header"><span>💳 AGUARD. CARTÃO</span> <span id="dash-count-CARTAO" class="admin-skeleton">(…)</span></div><div class="kanban-list" id="dash-col-CARTAO"></div></div>
+            <div class="kanban-col"><div class="kanban-header"><span>💵 Pago</span> <span id="dash-count-PAGO" class="admin-skeleton">(…)</span></div><div class="kanban-list" id="dash-col-PAGO"></div></div>
+            <div class="kanban-col"><div class="kanban-header"><span>📦 Separação</span> <span id="dash-count-SEPARACAO" class="admin-skeleton">(…)</span></div><div class="kanban-list" id="dash-col-SEPARACAO"></div></div>
+            <div class="kanban-col"><div class="kanban-header"><span>🚚 Enviado</span> <span id="dash-count-ENVIADO" class="admin-skeleton">(…)</span></div><div class="kanban-list" id="dash-col-ENVIADO"></div></div>
+            <div class="kanban-col"><div class="kanban-header"><span>✅ Concluído</span> <span id="dash-count-CONCLUIDO" class="admin-skeleton">(…)</span></div><div class="kanban-list" id="dash-col-CONCLUIDO"></div></div>
         </div>
     </div>
     {% endif %}
 
     <!-- PÁGINA 2: PEDIDOS (EXPEDIÇÃO AUTOMATIZADA) -->
-    <div id="page-pedidos" class="page-section {{ 'active' if pagina_inicial == 'pedidos' else '' }}">
+    <div id="page-pedidos" class="page-section {{ 'active' if pagina_inicial == 'pedidos' else '' }}" aria-busy="true">
         <div class="orders-toolbar">
             <div>
                 <h2 style="margin: 0; font-size: 18px; font-weight: 700;">Central de Expedição e Logística</h2>
@@ -855,34 +859,35 @@
                 <button class="btn-primary btn-outline" onclick="imprimirPedidos(Object.keys(bancoDePedidos))">Imprimir todos</button>
             </div>
         </div>
+        <div id="pedidos-load-error" class="admin-load-error" role="alert" hidden></div>
 
         <div class="row-kanban" style="min-height: 650px;" id="printListaArea">
             <div class="kanban-col">
-                <div class="kanban-header" style="background: #fef2f2; color: #b91c1c;"><span>⏳ Aguard. Pgto</span> <span id="exp-count-PAGAMENTO">(0)</span></div>
+                <div class="kanban-header" style="background: #fef2f2; color: #b91c1c;"><span>⏳ Aguard. Pgto</span> <span id="exp-count-PAGAMENTO" class="admin-skeleton">(…)</span></div>
                 <div class="kanban-list" id="exp-col-PAGAMENTO"></div>
             </div>
             <div class="kanban-col">
-                <div class="kanban-header" style="background: #eff6ff; color: #1d4ed8;"><span>💳 AGUARD. CARTÃO</span> <span id="exp-count-CARTAO">(0)</span></div>
+                <div class="kanban-header" style="background: #eff6ff; color: #1d4ed8;"><span>💳 AGUARD. CARTÃO</span> <span id="exp-count-CARTAO" class="admin-skeleton">(…)</span></div>
                 <div class="kanban-list" id="exp-col-CARTAO"></div>
             </div>
             <div class="kanban-col">
-                <div class="kanban-header" style="background: #fffbeb; color: #b45309;"><span>⏳ Pendentes de Separação</span> <span id="exp-count-PAGO">(0)</span></div>
+                <div class="kanban-header" style="background: #fffbeb; color: #b45309;"><span>⏳ Pendentes de Separação</span> <span id="exp-count-PAGO" class="admin-skeleton">(…)</span></div>
                 <div class="kanban-list" id="exp-col-PAGO"></div>
             </div>
             <div class="kanban-col">
-                <div class="kanban-header" style="background: #eff6ff; color: #1d4ed8;"><span>📦 Separados (Prontos)</span> <span id="exp-count-SEPARACAO">(0)</span></div>
+                <div class="kanban-header" style="background: #eff6ff; color: #1d4ed8;"><span>📦 Separados (Prontos)</span> <span id="exp-count-SEPARACAO" class="admin-skeleton">(…)</span></div>
                 <div class="kanban-list" id="exp-col-SEPARACAO"></div>
             </div>
             <div class="kanban-col">
-                <div class="kanban-header" style="background: #f0fdf4; color: #15803d;"><span>🚚 Enviados</span> <span id="exp-count-ENVIADO">(0)</span></div>
+                <div class="kanban-header" style="background: #f0fdf4; color: #15803d;"><span>🚚 Enviados</span> <span id="exp-count-ENVIADO" class="admin-skeleton">(…)</span></div>
                 <div class="kanban-list" id="exp-col-ENVIADO"></div>
             </div>
             <div class="kanban-col">
-                <div class="kanban-header" style="background: #f8fafc; color: #334155;"><span>✅ Concluídos</span> <span id="exp-count-CONCLUIDO">(0)</span></div>
+                <div class="kanban-header" style="background: #f8fafc; color: #334155;"><span>✅ Concluídos</span> <span id="exp-count-CONCLUIDO" class="admin-skeleton">(…)</span></div>
                 <div class="kanban-list" id="exp-col-CONCLUIDO"></div>
             </div>
             <div class="kanban-col">
-                <div class="kanban-header" style="background: #fef2f2; color: #b91c1c;"><span>Cancelados</span> <span id="exp-count-CANCELADO">(0)</span></div>
+                <div class="kanban-header" style="background: #fef2f2; color: #b91c1c;"><span>Cancelados</span> <span id="exp-count-CANCELADO" class="admin-skeleton">(…)</span></div>
                 <div class="kanban-list" id="exp-col-CANCELADO"></div>
             </div>
         </div>
@@ -1336,6 +1341,8 @@
         let periodoAdmin = { inicio: '', fim: '', tudo: false };
         const tipoAcessoAdmin = {{ tipo_acesso_admin|tojson }};
         let paginaAdminAtiva = {{ pagina_inicial|tojson }};
+        let dashboardCarregado = false;
+        let pedidosCarregados = false;
         let estoqueCarregado = false;
         let requisicaoPainelUnificado = 0;
         let requisicaoGraficosRelatorios = 0;
@@ -1761,7 +1768,7 @@
             bancoDePedidos = {};
             const idsDisponiveis = new Set(data.map(pedido => String(pedido.id)));
             pedidosSelecionados = new Set(Array.from(pedidosSelecionados).filter(id => idsDisponiveis.has(String(id))));
-            const statusList = ['ABERTO', 'PAGAMENTO', 'CARTAO', 'PAGO', 'SEPARACAO', 'ENVIADO', 'CONCLUIDO', 'ABANDONADO', 'CANCELADO'];
+            const statusList = ['ABERTO', 'PAGAMENTO', 'CARTAO', 'PAGO', 'SEPARACAO', 'ENVIADO', 'CONCLUIDO', 'ABANDONADO', 'CANCELADO', 'EXPIRADO'];
             const cardsDashboard = Object.fromEntries(statusList.map(status => [status, []]));
             const cardsExpedicao = Object.fromEntries(statusList.map(status => [status, []]));
             const countsDashboard = { ABERTO: 0, PAGAMENTO: 0 };
@@ -1855,6 +1862,10 @@
                 if (cartaoAguardandoDecisao) {
                     cardsDashboard.CARTAO.push(cardHtml(false));
                     cardsExpedicao.CARTAO.push(cardHtml(true));
+                } else if (p.status === 'EXPIRADO') {
+                    if (p.no_periodo) {
+                        cardsExpedicao.CANCELADO.push(cardHtml(true));
+                    }
                 } else if (aguardandoPagamento) {
                     cardsDashboard.PAGAMENTO.push(cardHtml(false));
                     cardsExpedicao.PAGAMENTO.push(cardHtml(true));
@@ -1876,6 +1887,8 @@
                 if (contadorDashboard) contadorDashboard.innerText = `(${contagemDashboard})`;
                 if (contadorExpedicao) contadorExpedicao.innerText = `(${contagemExpedicao})`;
             });
+            document.querySelectorAll('#dashboardKanban .admin-skeleton, #printListaArea .admin-skeleton')
+                .forEach(elemento => elemento.classList.remove('admin-skeleton'));
 
             document.querySelectorAll('.order-card-name').forEach(botao => {
                 const cartao = botao.closest('.kanban-card');
@@ -1891,8 +1904,17 @@
             atualizarContagemPedidosSelecionados();
             const kpiAbertos = document.getElementById('kpi-abertos');
             const kpiPagamento = document.getElementById('kpi-pagamento');
-            if (kpiAbertos) document.getElementById('kpi-abertos').innerText = countsDashboard.ABERTO;
-            if (kpiPagamento) document.getElementById('kpi-pagamento').innerText = countsDashboard.PAGAMENTO;
+            if (kpiAbertos) {
+                document.getElementById('kpi-abertos').innerText = countsDashboard.ABERTO;
+                kpiAbertos.classList.remove('admin-skeleton');
+            }
+            if (kpiPagamento) {
+                document.getElementById('kpi-pagamento').innerText = countsDashboard.PAGAMENTO;
+                kpiPagamento.classList.remove('admin-skeleton');
+            }
+            pedidosCarregados = true;
+            document.getElementById('pedidos-load-error').hidden = true;
+            document.getElementById('page-pedidos').setAttribute('aria-busy', 'false');
             restaurarEstadoEsteira();
             rolagemEsteiraRestaurada = true;
         }
@@ -1937,9 +1959,15 @@
             if (tipoAcessoAdmin === 'admin' && paginaAdminAtiva === 'dashboard') {
                 document.getElementById('periodo-resumo-dashboard').textContent = textoPeriodoAdmin();
                 document.getElementById('periodo-resumo-relatorios').textContent = textoPeriodoAdmin();
-                fetch(`/api/admin/dashboard${periodoAtual}`).then(res => res.json()).then(data => {
+                fetch(`/api/admin/dashboard${periodoAtual}`).then(async resposta => {
+                    const data = await resposta.json();
+                    if (!resposta.ok || !data.kpis || !data.graficos ||
+                        !Array.isArray(data.risco_ruptura)) {
+                        throw new Error(data.mensagem || 'Não foi possível carregar as métricas.');
+                    }
+                    return data;
+                }).then(data => {
                     if (requisicaoAtual !== requisicaoPainelUnificado) return;
-                    if(!data.kpis) return;
                     document.getElementById('kpi-fat').innerText = 'R$ ' + data.kpis.faturamento.toFixed(2).replace('.', ',');
                     document.getElementById('kpi-tm').innerText = 'R$ ' + data.kpis.ticket_medio.toFixed(2).replace('.', ',');
                     document.getElementById('kpi-pecas').innerText = data.kpis.pecas_vendidas;
@@ -1962,6 +1990,26 @@
 
                     if(clientesChartInstance) clientesChartInstance.destroy();
                     clientesChartInstance = new Chart(document.getElementById('clientesChart'), { type: 'bar', data: { labels: data.graficos.clientes_labels, datasets: [{ label: 'Pedidos pagos', data: data.graficos.clientes_data, backgroundColor: '#2563eb', borderRadius: 4 }] }, options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, ticks: { stepSize: 1 } }, y: { grid: { display: false } } } } });
+                    dashboardCarregado = true;
+                    document.getElementById('page-dashboard').setAttribute('aria-busy', 'false');
+                    document.getElementById('dashboard-load-error').hidden = true;
+                    document.querySelectorAll('#page-dashboard .kpi-value.admin-skeleton:not(#kpi-abertos):not(#kpi-pagamento)')
+                        .forEach(elemento => elemento.classList.remove('admin-skeleton'));
+                }).catch(erro => {
+                    if (requisicaoAtual === requisicaoPainelUnificado) {
+                        console.error('Não foi possível carregar as métricas do painel.', erro);
+                        const aviso = document.getElementById('dashboard-load-error');
+                        aviso.textContent = 'Não foi possível carregar as métricas. Os dados já exibidos foram preservados; tente novamente ao alternar de aba.';
+                        aviso.hidden = false;
+                        document.getElementById('page-dashboard').setAttribute('aria-busy', 'false');
+                        if (!dashboardCarregado) {
+                            document.querySelectorAll('#page-dashboard .kpi-value.admin-skeleton')
+                                .forEach(elemento => {
+                                    elemento.textContent = 'Indisponível';
+                                    elemento.classList.remove('admin-skeleton');
+                                });
+                        }
+                    }
                 });
             }
 
@@ -1983,7 +2031,29 @@
                     salvarCachePedidos(chaveCachePedidos, data);
                     renderizarPedidos(data);
                 })
-                .catch(erro => console.error('Não foi possível atualizar a esteira de pedidos.', erro));
+                .catch(erro => {
+                    if (requisicaoAtual === requisicaoPainelUnificado) {
+                        console.error('Não foi possível atualizar a esteira de pedidos.', erro);
+                        const aviso = document.getElementById('pedidos-load-error');
+                        aviso.textContent = 'Não foi possível atualizar os pedidos. Os dados já exibidos foram preservados; tente novamente ao alternar de aba.';
+                        aviso.hidden = false;
+                        document.getElementById('page-pedidos').setAttribute('aria-busy', 'false');
+                        if (!pedidosCarregados) {
+                            document.querySelectorAll('#dashboardKanban .admin-skeleton, #printListaArea .admin-skeleton')
+                                .forEach(elemento => {
+                                    elemento.textContent = '(!)';
+                                    elemento.classList.remove('admin-skeleton');
+                                });
+                            ['kpi-abertos', 'kpi-pagamento'].forEach(id => {
+                                const indicador = document.getElementById(id);
+                                if (indicador) {
+                                    indicador.textContent = 'Indisponível';
+                                    indicador.classList.remove('admin-skeleton');
+                                }
+                            });
+                        }
+                    }
+                });
 
             if (tipoAcessoAdmin === 'admin' && paginaAdminAtiva === 'dashboard') {
                 const parametrosResumoMarketing = `${periodoAtual}${periodoAtual ? '&' : '?'}resumo=1`;
