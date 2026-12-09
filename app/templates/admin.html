@@ -1346,10 +1346,26 @@
         let estoqueCarregado = false;
         let requisicaoPainelUnificado = 0;
         let requisicaoGraficosRelatorios = 0;
-        const CACHE_PEDIDOS_PREFIXO = 'admin:esteira:pedidos:v1:';
+        const CACHE_PEDIDOS_PREFIXO = 'admin:esteira:pedidos:v2:';
+        const CACHE_PEDIDOS_PREFIXO_ANTIGO = 'admin:esteira:pedidos:v1:';
         const ESTADO_ESTEIRA_KEY = 'admin:esteira:estado:v1';
         let temporizadorSalvarEstadoEsteira = null;
         let rolagemEsteiraRestaurada = false;
+
+        function limparCachePedidosObsoleto() {
+            try {
+                for (let indice = sessionStorage.length - 1; indice >= 0; indice -= 1) {
+                    const chave = sessionStorage.key(indice);
+                    if (chave && chave.startsWith(CACHE_PEDIDOS_PREFIXO_ANTIGO)) {
+                        sessionStorage.removeItem(chave);
+                    }
+                }
+            } catch (erro) {
+                console.warn('Não foi possível limpar o cache antigo da esteira.', erro);
+            }
+        }
+
+        limparCachePedidosObsoleto();
 
         function lerCachePedidos(chave) {
             try {

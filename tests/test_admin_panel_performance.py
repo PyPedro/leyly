@@ -1,10 +1,13 @@
 import json
+import logging
 
 from werkzeug.security import generate_password_hash
 from sqlalchemy import event
+from sqlalchemy.dialects import postgresql
 
 from app import create_app, db
 from app.models import Admin, Pedido, Produto, Usuario
+from app.routes import _consulta_clientes_dashboard
 
 
 def _criar_app_admin(monkeypatch):
@@ -105,6 +108,77 @@ def test_dashboard_agrega_metricas_sem_alterar_os_totais_existentes(monkeypatch)
     assert dados['atuais']['pedidos_abertos'] == 1
     assert dados['graficos']['produtos_data'] == [2]
     assert dados['graficos']['fretes_labels'] == ['Correios']
+
+
+def test_dashboard_prioriza_nome_salvo_no_pedido_ao_agrupar_clientes(monkeypatch):
+    app, ids = _criar_app_admin(monkeypatch)
+    with app.app_context():
+        pedido = db.session.get(Pedido, ids['pedido_pago'])
+        pedido.nome_cliente = 'Nome no pedido'
+        db.session.commit()
+
+    with app.test_client() as client:
+        _login(client)
+        dados = client.get('/api/admin/dashboard').get_json()
+
+    assert dados['graficos']['clientes_labels'] == ['Nome no pedido...']
+    assert dados['graficos']['clientes_data'] == [1]
+
+
+def test_agrupamento_de_clientes_usa_a_mesma_expressao_no_postgresql(monkeypatch):
+    app, _ = _criar_app_admin(monkeypatch)
+    with app.app_context():
+        compilada = _consulta_clientes_dashboard(True).statement.compile(
+            dialect=postgresql.dialect(),
+        )
+
+    trecho_select, trecho_group_by = str(compilada).split(' GROUP BY ', 1)
+    expressao_select = trecho_select[len('SELECT '):].split(' AS cliente_nome', 1)[0]
+    assert expressao_select == trecho_group_by
+
+
+def test_falha_do_dashboard_e_logada_e_retorna_erro_controlado(monkeypatch, caplog):
+    app, _ = _criar_app_admin(monkeypatch)
+
+    def falhar_dashboard():
+        raise RuntimeError('falha interna de teste')
+
+    monkeypatch.setattr('app.routes._carregar_dados_dashboard_admin', falhar_dashboard)
+    caplog.set_level(logging.ERROR)
+    with app.test_client() as client:
+        _login(client)
+        resposta = client.get('/api/admin/dashboard')
+
+    assert resposta.status_code == 500
+    assert resposta.get_json()['sucesso'] is False
+    assert 'falha interna de teste' not in resposta.get_data(as_text=True)
+    assert 'Falha ao carregar o dashboard administrativo' in caplog.text
+
+
+def test_listagem_de_pedidos_descarta_campos_pesados_dos_itens(monkeypatch):
+    app, ids = _criar_app_admin(monkeypatch)
+    with app.app_context():
+        pedido = db.session.get(Pedido, ids['pedido_aberto'])
+        itens = json.loads(pedido.itens)
+        itens[0]['imagem_base64'] = 'data:image/webp;base64,' + ('A' * 100_000)
+        itens[0]['snapshot_produto'] = {'dados_legados': 'B' * 100_000}
+        pedido.itens = json.dumps(itens)
+        db.session.commit()
+
+    with app.test_client() as client:
+        _login(client)
+        resposta = client.get('/api/admin/pedidos')
+
+    assert resposta.status_code == 200
+    pedido = next(item for item in resposta.get_json() if item['id'] == ids['pedido_aberto'])
+    item = pedido['itens'][0]
+    assert item['nome'] == 'Produto Painel'
+    assert item['quantidade'] == 1
+    assert item['codigo'] == 'PAINEL-01'
+    assert 'imagem_url' in item
+    assert 'imagem_base64' not in item
+    assert 'snapshot_produto' not in item
+    assert len(resposta.data) < 10_000
 
 
 def test_cache_do_painel_e_invalidado_apos_alterar_pedido_ou_estoque(monkeypatch):

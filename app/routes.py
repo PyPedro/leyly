@@ -243,6 +243,11 @@ def data_dentro_periodo(data, inicio, fim_exclusivo):
     return bool(data and (inicio is None or data >= inicio) and (fim_exclusivo is None or data < fim_exclusivo))
 
 
+def item_pedido_para_painel(item):
+    campos = ('id', 'nome', 'cor', 'tamanho', 'quantidade', 'preco', 'codigo', 'referencia')
+    return {campo: item[campo] for campo in campos if campo in item}
+
+
 def data_referencia_pedido(pedido):
     if pedido.status in STATUS_PEDIDOS_PAGOS:
         return pedido.data_pagamento or pedido.data_atualizacao
@@ -2132,7 +2137,10 @@ def api_admin_pedidos():
     itens_por_pedido = {}
     ids_produtos = set()
     for pedido in pedidos:
-        itens = json.loads(pedido.itens or '[]')
+        itens = [
+            item_pedido_para_painel(item)
+            for item in json.loads(pedido.itens or '[]')
+        ]
         itens_por_pedido[pedido.id] = itens
         ids_produtos.update(
             int(item['id'])
@@ -2208,7 +2216,10 @@ def api_admin_pedidos():
     ).all()
     for carrinho_visitante in carrinhos_visitantes:
         try:
-            itens_visitante = json.loads(carrinho_visitante.itens or '[]')
+            itens_visitante = [
+                item_pedido_para_painel(item)
+                for item in json.loads(carrinho_visitante.itens or '[]')
+            ]
         except (TypeError, json.JSONDecodeError):
             current_app.logger.exception(
                 'Não foi possível carregar o carrinho visitante %s no painel.',
@@ -3992,6 +4003,23 @@ def api_admin_excluir_produto(id):
 @main_bp.route('/api/admin/dashboard')
 @role_required('admin')
 def api_admin_dashboard():
+    try:
+        return _carregar_dados_dashboard_admin()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            'Falha ao carregar o dashboard administrativo (inicio=%r, fim=%r, periodo=%r).',
+            request.args.get('inicio'),
+            request.args.get('fim'),
+            request.args.get('periodo'),
+        )
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "Não foi possível carregar as métricas do dashboard.",
+        }), 500
+
+
+def _carregar_dados_dashboard_admin():
     inicio, fim_exclusivo, erro_periodo = limites_periodo_requisicao()
     if erro_periodo:
         return jsonify({"sucesso": False, "mensagem": erro_periodo}), 400
@@ -4056,17 +4084,7 @@ def api_admin_dashboard():
 
     clientes_compras = {
         nome: quantidade
-        for nome, quantidade in db.session.query(
-            db.func.coalesce(Usuario.nome, 'Cliente não identificado'),
-            db.func.count(Pedido.id),
-        ).outerjoin(
-            Usuario,
-            Usuario.id == Pedido.usuario_id,
-        ).filter(
-            filtro_pagamentos,
-        ).group_by(
-            db.func.coalesce(Usuario.nome, 'Cliente não identificado'),
-        ).all()
+        for nome, quantidade in _consulta_clientes_dashboard(filtro_pagamentos).all()
     }
     fretes = {
         tipo: quantidade
@@ -4159,6 +4177,26 @@ def api_admin_dashboard():
     resposta = jsonify(dados)
     resposta.headers['Cache-Control'] = 'private, no-store'
     return resposta
+
+
+def _consulta_clientes_dashboard(filtro_pagamentos):
+    cliente_nome = db.func.coalesce(
+        db.func.nullif(Pedido.nome_cliente, ''),
+        Usuario.nome,
+        'Cliente não identificado',
+    ).label('cliente_nome')
+    return db.session.query(
+        cliente_nome,
+        db.func.count(Pedido.id),
+    ).outerjoin(
+        Usuario,
+        Usuario.id == Pedido.usuario_id,
+    ).filter(
+        filtro_pagamentos,
+    ).group_by(
+        cliente_nome,
+    )
+
 
 @main_bp.route('/api/admin/relatorios')
 def api_admin_relatorios():
