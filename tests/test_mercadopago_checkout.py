@@ -206,7 +206,7 @@ def test_checkout_cria_pagamento_pix_mercado_pago_e_aguarda_confirmacao():
         assert dados['qr_code_base64'] == 'aW1hZ2Vt'
         payload_mp = criar_pagamento.call_args.args[0]
         assert payload_mp['external_reference'] == '1'
-        assert payload_mp['transaction_amount'] == 414.0
+        assert payload_mp['transaction_amount'] == 404.0
         assert payload_mp['payment_method_id'] == 'pix'
         assert payload_mp['description'] == 'Pedido Leyly #1'
         assert payload_mp['date_of_expiration']
@@ -223,11 +223,11 @@ def test_checkout_cria_pagamento_pix_mercado_pago_e_aguarda_confirmacao():
         with app.app_context():
             pedido = Pedido.query.get(1)
             assert pedido.status == 'PAGAMENTO'
-            assert pedido.frete_tipo == 'Excursão'
+            assert pedido.frete_tipo == 'Correios'
             assert pedido.valor_total == 404
-            assert pedido.frete_estimado == 10
+            assert pedido.frete_estimado == 0
             assert pedido.payment_id == '123'
-            assert pedido.valor_total_pix == 414
+            assert pedido.valor_total_pix == 404
             assert pedido.forma_pagamento == 'MERCADO_PAGO'
             itens_salvos = json.loads(pedido.itens)
             assert len(itens_salvos) == 1
@@ -237,7 +237,7 @@ def test_checkout_cria_pagamento_pix_mercado_pago_e_aguarda_confirmacao():
             sessao['admin_logado'] = True
         pedido_admin = client.get('/api/admin/pedidos').get_json()[0]
         assert pedido_admin['total'] == 404
-        assert pedido_admin['total_pedido'] == 414
+        assert pedido_admin['total_pedido'] == 404
         assert pedido_admin['forma_pagamento'] == 'MERCADO_PAGO'
 
 
@@ -559,7 +559,7 @@ def test_pix_gerado_nao_expira_nem_tem_estoque_cancelado_apos_45_minutos():
     assert 'Aguardando a confirmação do pagamento pelo Mercado Pago.' in retorno.get_data(as_text=True)
     assert resumo.get_json()['status'] == 'PAGAMENTO'
     assert painel.status_code == 200
-    assert painel.get_json()[0]['total_pedido'] == 410
+    assert painel.get_json()[0]['total_pedido'] == 400
     with app.app_context():
         assert db.session.get(Pedido, pedido_id).status == 'PAGAMENTO'
 
@@ -658,10 +658,10 @@ def test_resumo_do_pedido_so_libera_compartilhamento_apos_confirmacao():
             'subtotal': 400.0,
         }]
         assert resumo['resumo']['subtotal'] == 400
-        assert resumo['resumo']['frete'] == 10
-        assert resumo['resumo']['frete_incluido'] is True
+        assert resumo['resumo']['frete'] == 0
+        assert resumo['resumo']['frete_incluido'] is False
         assert resumo['resumo']['desconto'] == 0
-        assert resumo['resumo']['total'] == 410
+        assert resumo['resumo']['total'] == 400
         assert resumo['resumo']['forma_pagamento'] == 'Pix'
         assert resumo['resumo']['numero_whatsapp'] == '5581999475717'
         mensagem = unquote(resumo['url_whatsapp'])
@@ -669,7 +669,8 @@ def test_resumo_do_pedido_so_libera_compartilhamento_apos_confirmacao():
         assert 'Comprovante: pagamento aprovado pelo Mercado Pago.' in mensagem
         assert '4x Produto teste (Ref: REF-TESTE) - Cor: Preto - Tam. P - R$ 100.00 cada (R$ 400.00)' in mensagem
         assert 'Status: Pagamento confirmado (Pix)' in mensagem
-        assert 'Total pago: R$ 410.00' in mensagem
+        assert 'Frete: a combinar (pago à parte)' in mensagem
+        assert 'Total pago: R$ 400.00' in mensagem
 
         pagina_pago = client.get(f'/pedido/{pedido_id}/retorno')
         assert pagina_pago.status_code == 200
@@ -706,7 +707,7 @@ def test_resumo_do_pedido_so_libera_compartilhamento_apos_confirmacao():
         assert 'Status: Pagamento confirmado (Cartão)' in resumo_cartao['resumo']['mensagem_whatsapp']
 
 
-def test_checkout_rejeita_jadlog_removido():
+def test_checkout_ignora_tipo_de_frete_enviado_pelo_cliente():
     app, nome, whatsapp = _criar_app_e_usuario()
     with app.test_client() as client:
         login = client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
@@ -714,12 +715,16 @@ def test_checkout_rejeita_jadlog_removido():
         resposta = client.post('/checkout-mercadopago', json={
             'frete': 12.90,
             'frete_tipo': 'Jadlog',
+            'forma_pagamento': 'cartao',
         })
 
-    assert resposta.status_code == 400
-    assert 'Escolha uma forma de envio' in resposta.get_json()['mensagem']
+    assert resposta.status_code == 200
+    assert resposta.get_json()['success'] is True
     with app.app_context():
-        assert Pedido.query.one().status == 'ABERTO'
+        pedido = Pedido.query.one()
+        assert pedido.status == 'ABANDONADO'
+        assert pedido.frete_tipo == 'Correios'
+        assert pedido.frete_estimado == 0
 
 
 def test_checkout_mercadopago_nao_calcula_frete_correios():
@@ -1119,7 +1124,7 @@ def test_webhook_confirma_excursao_com_taxa_incluida_no_pagamento():
         assert Pedido.query.one().status == 'PAGO'
 
 
-def test_checkout_excursao_usa_carrinho_sincronizado_antes_de_validar_minimo():
+def test_checkout_usa_carrinho_sincronizado_sem_adicionar_frete():
     app, nome, whatsapp = _criar_app_e_usuario()
     app.config['MERCADO_PAGO_ACCESS_TOKEN'] = 'TEST-TOKEN'
     with app.app_context():
@@ -1153,24 +1158,28 @@ def test_checkout_excursao_usa_carrinho_sincronizado_antes_de_validar_minimo():
     assert sincronizacao.get_json()['sucesso'] is True, sincronizacao.get_json()
     assert checkout.get_json()['sucesso'] is True
     assert checkout.get_json()['qr_code'] == 'pix-copia-e-cola'
-    assert criar_pagamento.call_args.args[0]['transaction_amount'] == 414.0
+    assert criar_pagamento.call_args.args[0]['transaction_amount'] == 404.0
 
 
-def test_checkout_nao_finaliza_sem_escolher_frete():
+def test_checkout_pix_finaliza_sem_informar_frete():
     app, nome, whatsapp = _criar_app_e_usuario()
-    with app.app_context():
-        pedido = Pedido.query.one()
-        pedido.frete_tipo = 'Não selecionado'
-        db.session.commit()
+    app.config['MERCADO_PAGO_ACCESS_TOKEN'] = 'TEST-TOKEN'
 
     with app.test_client() as client:
         client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
-        resposta = client.post('/checkout-infinitepay', json={'frete': 0, 'frete_tipo': 'Não selecionado'})
+        with patch('app.routes.mercadopago.SDK') as mock_sdk:
+            criar_pagamento = _mock_criacao_pagamento_pix(mock_sdk)
+            resposta = client.post('/checkout-mercadopago', json={})
 
-    assert resposta.status_code == 400
-    assert 'Escolha uma forma de envio' in resposta.get_json()['mensagem']
+    assert resposta.status_code == 200
+    assert resposta.get_json()['sucesso'] is True
+    assert criar_pagamento.call_args.args[0]['transaction_amount'] == 404.0
     with app.app_context():
-        assert Pedido.query.one().status == 'ABERTO'
+        pedido = Pedido.query.one()
+        assert pedido.status == 'PAGAMENTO'
+        assert pedido.frete_tipo == 'Correios'
+        assert pedido.frete_estimado == 0
+        assert pedido.valor_total_pix == 404
 
 
 def test_compras_pausadas_bloqueiam_reserva_e_checkout():
@@ -1202,7 +1211,7 @@ def test_compras_pausadas_bloqueiam_reserva_e_checkout():
         assert Pedido.query.one().status == 'ABERTO'
 
 
-def test_cliente_inclui_observacao_e_escolhe_retirada_em_surubim():
+def test_cliente_inclui_observacao_sem_cep_ou_selecao_de_frete():
     app, nome, whatsapp = _criar_app_e_usuario()
     app.config['MERCADO_PAGO_ACCESS_TOKEN'] = 'APP_USR-token'
     observacao = 'Separar as peças por tamanho.'
@@ -1213,9 +1222,10 @@ def test_cliente_inclui_observacao_e_escolhe_retirada_em_surubim():
         pagina = client.get('/').get_data(as_text=True)
         assert 'id="observacaoPedido"' in pagina
         assert 'id="imageZoomDialog"' in pagina
-        assert 'Retirada em Surubim' in pagina
-        assert pagina.index('data-tipo="Retirada em Surubim"') < pagina.index('data-tipo="Excursão"')
-        assert 'Taxa fixa de R$ 10,00 incluída no valor do boleto' in pagina
+        assert 'id="cepInput"' not in pagina
+        assert 'Consultar CEP' not in pagina
+        assert 'name="opcaoFrete"' not in pagina
+        assert 'A combinar / Pago à parte' in pagina
 
         salvar_observacao = client.post('/api/carrinho/observacao', json={'observacao': observacao})
         assert salvar_observacao.get_json()['sucesso'] is True
@@ -1225,8 +1235,6 @@ def test_cliente_inclui_observacao_e_escolhe_retirada_em_surubim():
         with patch('app.routes.mercadopago.SDK') as mock_sdk:
             _mock_criacao_pagamento_pix(mock_sdk)
             checkout = client.post('/checkout-mercadopago', json={
-                'frete': 0,
-                'frete_tipo': 'Retirada em Surubim',
                 'observacao': observacao,
             })
 
@@ -1235,8 +1243,7 @@ def test_cliente_inclui_observacao_e_escolhe_retirada_em_surubim():
     with app.app_context():
         pedido = Pedido.query.one()
         assert pedido.status == 'PAGAMENTO'
-        assert pedido.frete_tipo == 'Retirada em Surubim'
-        assert pedido.endereco == 'Retirada em Surubim'
+        assert pedido.frete_tipo == 'Correios'
         assert pedido.observacao == observacao
         assert pedido.frete_estimado == 0
 
@@ -1616,7 +1623,7 @@ def test_admin_edita_pedido_e_cancela_devolvendo_estoque():
         assert resposta_pedidos.headers['Cache-Control'] == 'private, no-store'
         pedidos_admin = resposta_pedidos.get_json()
         assert pedidos_admin[0]['itens'][0]['imagem_url'].endswith('/static/img/logo.png')
-        assert pedidos_admin[0]['total_pedido'] == 415
+        assert pedidos_admin[0]['total_pedido'] == 400
 
         estoque_insuficiente = client.post('/api/admin/pedidos/editar', json={
             'id': pedido_id,
@@ -2616,7 +2623,7 @@ def test_admin_edita_itens_de_pedido_cancelado_sem_alterar_estoque():
         assert EstoqueMovimento.query.filter_by(pedido_id=pedido_id).count() == 0
 
 
-def test_checkout_inclui_endereco_do_cep_consultado_antes_do_pedido():
+def test_checkout_nao_consulta_cep_nem_exige_endereco():
     app, nome, whatsapp = _criar_app_e_usuario()
     app.config['MERCADO_PAGO_ACCESS_TOKEN'] = 'TEST-TOKEN'
     with app.app_context():
@@ -2634,19 +2641,9 @@ def test_checkout_inclui_endereco_do_cep_consultado_antes_do_pedido():
         assert login.get_json()['sucesso'] is True
 
         with patch('app.routes.requests.get') as mock_get:
-            mock_get.return_value.status_code = 200
-            mock_get.return_value.json.return_value = {
-                'logradouro': 'Rua Direita', 'bairro': 'Centro', 'localidade': 'São Paulo', 'uf': 'SP',
-            }
-            resposta_cep = client.post('/consultar-cep', json={
-                'cep': '01001-000',
-            })
-
-        dados_cep = resposta_cep.get_json()
-        assert dados_cep['sucesso'] is True
-        assert dados_cep['endereco_destino'] == 'Rua Direita, Centro - São Paulo/SP - CEP: 01001000'
-        assert 'opcoes' not in dados_cep
-        mock_get.assert_called_once()
+            resposta_cep = client.post('/consultar-cep', json={'cep': 'inválido'})
+            assert resposta_cep.status_code == 404
+            mock_get.assert_not_called()
 
         sincronizacao = client.post('/api/carrinho/sync', json={'carrinho': [{
             'id': produto_id,
@@ -2659,7 +2656,7 @@ def test_checkout_inclui_endereco_do_cep_consultado_antes_do_pedido():
 
         with patch('app.routes.mercadopago.SDK') as mock_sdk:
             criar_pagamento = _mock_criacao_pagamento_pix(mock_sdk)
-            resposta_checkout = client.post('/checkout-mercadopago', json={'frete': 15, 'frete_tipo': 'Excursão'})
+            resposta_checkout = client.post('/checkout-mercadopago', json={})
 
     dados_checkout = resposta_checkout.get_json()
     assert dados_checkout['sucesso'] is True
@@ -2668,7 +2665,7 @@ def test_checkout_inclui_endereco_do_cep_consultado_antes_do_pedido():
     with app.app_context():
         pedido = Pedido.query.one()
         assert pedido.status == 'PAGAMENTO'
-        assert pedido.endereco == 'Rua Direita, Centro - São Paulo/SP - CEP: 01001000'
+        assert pedido.endereco is None
 
 
 def test_cadastro_login_nome_whatsapp_e_carrossel_principal():

@@ -55,15 +55,7 @@ def recalcular_total_pedido(pedido, itens=None):
             subtotal_centavos += preco_centavos * quantidade
 
         subtotal = Decimal(subtotal_centavos) / 100
-        frete = Decimal(str(pedido.frete_estimado or 0))
-        if not frete.is_finite() or frete < 0:
-            raise ValueError('O valor do frete do pedido é inválido.')
-        frete_incluido = (
-            int((frete * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
-            if pedido.frete_tipo == 'Excursão'
-            else 0
-        )
-        total_centavos = max(0, subtotal_centavos + frete_incluido)
+        total_centavos = subtotal_centavos
     except (InvalidOperation, TypeError, ValueError, OverflowError) as erro:
         raise ValueError('Não foi possível calcular os valores deste pedido.') from erro
 

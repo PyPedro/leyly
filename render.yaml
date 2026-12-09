@@ -34,8 +34,6 @@ services:
         value: 20
       - key: SUPERFRETE_PACKAGE_LENGTH_CM
         value: 30
-      - key: CEP_ORIGEM
-        value: 55750-000
       - key: PESO_PRODUTO_GRAMAS
         value: 400
       - key: WHATSAPP_LOJA

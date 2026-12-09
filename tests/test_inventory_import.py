@@ -295,13 +295,13 @@ def test_historico_usuario_inclui_pedidos_de_todos_os_status(monkeypatch):
     assert historico.status_code == 200
     assert usuario_resposta['pedidos'] == 1
     assert usuario_resposta['total_pedidos'] == 4
-    assert usuario_resposta['valores_pedidos'] == [465, 465, 465]
+    assert usuario_resposta['valores_pedidos'] == [450, 450, 450]
     assert {pedido['status'] for pedido in pedidos} == {'PAGO', 'ABANDONADO', 'CANCELADO', 'PAGAMENTO'}
     pedidos_com_itens_salvos = [pedido for pedido in pedidos if pedido['status'] != 'ABANDONADO']
     assert all(len(pedido['itens']) == 2 for pedido in pedidos_com_itens_salvos)
     assert all(pedido['itens'][0]['preco_unitario'] == 200 for pedido in pedidos_com_itens_salvos)
     assert all(pedido['subtotal_itens'] == 450 for pedido in pedidos_com_itens_salvos)
-    assert all(pedido['frete'] == 15 and pedido['total_pedido'] == 465 for pedido in pedidos_com_itens_salvos)
+    assert all(pedido['frete'] == 15 and pedido['total_pedido'] == 450 for pedido in pedidos_com_itens_salvos)
     pedido_abandonado = next(pedido for pedido in pedidos if pedido['status'] == 'ABANDONADO')
     assert pedido_abandonado['itens_recuperados'] is True
     assert pedido_abandonado['itens'] == [{
@@ -859,11 +859,12 @@ def test_sync_carrinho_usa_preco_do_catalogo_e_ignora_frete_correios(monkeypatch
 
     assert resposta.get_json()['sucesso'] is True
     dados_checkout = checkout.get_json()
-    assert dados_checkout['sucesso'] is True
-    assert 'wa.me/5581999475717' in dados_checkout['url_whatsapp']
+    assert dados_checkout['success'] is True
+    assert dados_checkout['forma_pagamento'] == 'especial'
     with app.app_context():
         pedido = Pedido.query.one()
         assert json.loads(pedido.itens)[0]['preco'] == 202
+        assert pedido.status == 'PAGO'
         assert pedido.valor_total == 404
         assert pedido.frete_estimado == 0
     assert carrinho_salvo['carrinho'][0]['preco'] == 202
@@ -903,9 +904,8 @@ def test_admin_destaca_promocao_e_produto_aparece_antes_na_vitrine(monkeypatch):
     assert 'PROMOÇÃO' in html
 
 
-def test_cotacao_automatica_dos_correios_esta_desativada(monkeypatch):
+def test_endpoint_antigo_de_calculo_de_frete_nao_existe(monkeypatch):
     monkeypatch.setenv('DATABASE_URL', 'sqlite://')
-    monkeypatch.setenv('CEP_ORIGEM', '55750-000')
     app = create_app()
     app.config['TESTING'] = True
     with app.app_context():
@@ -923,10 +923,7 @@ def test_cotacao_automatica_dos_correios_esta_desativada(monkeypatch):
             'carrinho': [{'quantidade': 3}],
         })
 
-    dados = resposta.get_json()
-    assert resposta.status_code == 410
-    assert dados['sucesso'] is False
-    assert 'desativada' in dados['mensagem']
+    assert resposta.status_code == 404
 
 
 def test_medidas_do_produto_sao_salvas_aplicadas_a_todos_e_usadas_no_peso(monkeypatch):

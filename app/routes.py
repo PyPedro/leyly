@@ -25,7 +25,6 @@ from urllib.parse import urlparse
 
 main_bp = Blueprint('main', __name__)
 VALOR_MINIMO_ATACADO = 330.00
-VALOR_FRETE_EXCURSAO = 10.00
 TEMPO_INATIVIDADE_CARRINHO_MINUTOS = 45
 CHAVE_SESSAO_CARRINHO_VISITANTE = 'carrinho_visitante_token'
 CHAVE_NOME_CARRINHO_VISITANTE = 'carrinho_visitante_nome'
@@ -1879,10 +1878,7 @@ def api_admin_pedidos():
             or carrinho_visitante.criado_em
         )
         subtotal = float(carrinho_visitante.valor_total or 0)
-        total_pedido = subtotal + (
-            float(carrinho_visitante.frete_estimado or 0)
-            if carrinho_visitante.frete_tipo == 'Excursão' else 0
-        )
+        total_pedido = subtotal
         resultado.append({
             'id': f'visitante-{carrinho_visitante.id}',
             'numero_pedido': referencia,
@@ -4507,10 +4503,7 @@ def api_carrinho_visitante():
             'estoqueMax': estoque_disponivel,
         })
 
-    frete_tipo = str(dados.get('frete_tipo') or 'Não selecionado').strip()
-    if frete_tipo not in {'Correios', 'Excursão', 'Retirada em Surubim'}:
-        frete_tipo = 'Não selecionado'
-    valor_frete = VALOR_FRETE_EXCURSAO if frete_tipo == 'Excursão' else 0
+    frete_tipo = 'Correios'
     subtotal_centavos = sum(
         round(float(item['preco']) * 100) * int(item['quantidade'])
         for item in itens_ajustados
@@ -4524,7 +4517,7 @@ def api_carrinho_visitante():
     carrinho_visitante.itens = json.dumps(itens_ajustados, ensure_ascii=False)
     carrinho_visitante.valor_total = subtotal_centavos / 100
     carrinho_visitante.frete_tipo = frete_tipo
-    carrinho_visitante.frete_estimado = valor_frete
+    carrinho_visitante.frete_estimado = 0
     carrinho_visitante.data_atualizacao = datetime.utcnow()
     if atividade_cliente:
         carrinho_visitante.ultima_atividade_cliente_em = carrinho_visitante.data_atualizacao
@@ -4551,16 +4544,12 @@ def sync_carrinho():
     if not isinstance(novo_carrinho, list):
         return jsonify({"sucesso": False, "mensagem": "Os itens da sacola são inválidos."}), 400
     novo_carrinho = deduplicar_itens_por_variacao(novo_carrinho)
-    frete_tipo = dados.get('frete_tipo', 'Não selecionado')
-    valor_frete = float(dados.get('frete', 0))
-    if frete_tipo == 'Excursão':
-        valor_frete = VALOR_FRETE_EXCURSAO
-    elif frete_tipo in {'Correios', 'Retirada em Surubim'}:
-        valor_frete = 0
+    frete_tipo = 'Correios'
+    valor_frete = 0
     observacao = dados.get('observacao', '')
     if not isinstance(observacao, str) or len(observacao) > 2000:
         return jsonify({"sucesso": False, "mensagem": "A observação deve ter no máximo 2000 caracteres."}), 400
-    endereco_envio = dados.get('endereco') or session.get('endereco_envio_selecionado', '')
+    endereco_envio = dados.get('endereco', '')
 
     pedido_id_solicitado = dados.get('pedido_id')
     if pedido_id_solicitado is not None:
@@ -4779,35 +4768,6 @@ def salvar_observacao_carrinho():
         db.session.commit()
     return jsonify({"sucesso": True})
 
-@main_bp.route('/calcular-frete', methods=['POST'])
-def calcular_frete():
-    return jsonify({"sucesso": False, "mensagem": "A cotação automática dos Correios está desativada. Selecione Correios para combinar o frete à parte."}), 410
-
-@main_bp.route('/consultar-cep', methods=['POST'])
-@login_required
-def consultar_cep_entrega():
-    dados = request.get_json(silent=True) or {}
-    cep_destino = re.sub(r'\D', '', str(dados.get('cep', '')))
-    if len(cep_destino) != 8:
-        return jsonify({"sucesso": False, "mensagem": "Digite um CEP válido com 8 dígitos."}), 400
-
-    try:
-        resposta = requests.get(f"https://viacep.com.br/ws/{cep_destino}/json/", timeout=8)
-        destino = resposta.json() if resposta.status_code == 200 else {}
-    except (requests.RequestException, ValueError):
-        return jsonify({"sucesso": False, "mensagem": "Não foi possível consultar o CEP. Tente novamente."}), 502
-
-    if destino.get('erro') or not destino.get('uf'):
-        return jsonify({"sucesso": False, "mensagem": "CEP de destino não encontrado."}), 400
-
-    endereco = f"{destino.get('logradouro', '')}, {destino.get('bairro', '')} - {destino.get('localidade', '')}/{destino.get('uf')} - CEP: {cep_destino}"
-    session['endereco_envio_selecionado'] = endereco
-    pedido = pedido_atual_do_usuario(current_user.id)
-    if pedido:
-        pedido.endereco = endereco
-        db.session.commit()
-    return jsonify({"sucesso": True, "endereco_destino": endereco})
-
 def resposta_checkout_idempotente(registro, payload, status=200):
     if registro:
         registro.resposta_json = json.dumps(payload, ensure_ascii=False)
@@ -4955,10 +4915,6 @@ def checkout_pagamento():
             "mensagem": "Este pedido expirou após 45 minutos sem atividade. Volte à loja para montar uma nova sacola.",
         }), 410
 
-    endereco_selecionado = session.get('endereco_envio_selecionado')
-    if endereco_selecionado:
-        pedido.endereco = endereco_selecionado
-
     itens_reservados = json.loads(pedido.itens)
     for item in itens_reservados:
         produto = db.session.get(Produto, item.get('id'))
@@ -4976,15 +4932,8 @@ def checkout_pagamento():
     if subtotal < VALOR_MINIMO_ATACADO and not current_user.pedido_sem_minimo:
         return jsonify({"sucesso": False, "mensagem": f"Para finalizar a compra, o pedido mínimo é de R$ {VALOR_MINIMO_ATACADO:,.2f}. Adicione mais produtos ao carrinho."})
 
-    frete_tipo = str(dados.get('frete_tipo') or pedido.frete_tipo or '').strip()
-    if frete_tipo not in {'Correios', 'Excursão', 'Retirada em Surubim'}:
-        return jsonify({"sucesso": False, "mensagem": "Escolha uma forma de envio antes de finalizar o pedido."}), 400
-    if frete_tipo == 'Excursão':
-        frete = VALOR_FRETE_EXCURSAO
-    elif frete_tipo == 'Retirada em Surubim':
-        frete = 0
-    else:
-        frete = 0
+    frete_tipo = 'Correios'
+    frete = 0
 
     observacao = dados.get('observacao', pedido.observacao or '')
     if not isinstance(observacao, str) or len(observacao) > 2000:
@@ -4999,9 +4948,6 @@ def checkout_pagamento():
     pedido.frete_estimado = frete
     subtotal, total_pagamento = recalcular_total_pedido(pedido)
     pedido.observacao = observacao.strip() or None
-    if frete_tipo == 'Retirada em Surubim':
-        pedido.endereco = 'Retirada em Surubim'
-
     if current_user.cliente_especial:
         registro_idempotencia, resposta_repetida = reservar_idempotencia_checkout(
             idempotency_key,
@@ -5015,7 +4961,6 @@ def checkout_pagamento():
         pedido.ultima_atividade_cliente_em = pedido.data_atualizacao
         pedido.data_pagamento = pedido.data_atualizacao
         db.session.commit()
-        session.pop('endereco_envio_selecionado', None)
         return resposta_checkout_idempotente(registro_idempotencia, {
             "success": True,
             "pedido_id": pedido.id,
@@ -5050,7 +4995,6 @@ def checkout_pagamento():
                 'message': 'Erro interno ao salvar pedido.',
             }), 500
 
-        session.pop('endereco_envio_selecionado', None)
         return resposta_checkout_idempotente(registro_idempotencia, {
             "success": True,
             "pedido_id": pedido.id,
@@ -5190,7 +5134,6 @@ def checkout_pagamento():
             "mensagem": "Este pedido expirou durante a preparação do pagamento. Volte à loja para montar uma nova sacola.",
         }), 410
 
-    session.pop('endereco_envio_selecionado', None)
     return resposta_checkout_idempotente(registro_idempotencia, {
         "success": True,
         "sucesso": True,
@@ -5228,7 +5171,7 @@ def dados_resumo_pedido(pedido):
 
     try:
         subtotal, total = recalcular_total_pedido(pedido)
-        frete = round(float(pedido.frete_estimado or 0) * 100) / 100
+        frete = 0
     except (TypeError, ValueError, OverflowError):
         current_app.logger.exception('Valores inválidos ao preparar o resumo do pedido %s.', pedido.id)
         raise ValueError('Não foi possível calcular os valores deste pedido.')
@@ -5281,16 +5224,7 @@ def mensagem_whatsapp_resumo_pedido(pedido, itens, subtotal, frete, total):
             '',
             f'Subtotal: R$ {subtotal:.2f}',
         ]
-    if pedido.frete_tipo == 'Excursão':
-        linhas.append(f'Frete por excursão: R$ {frete:.2f} (incluído no pagamento)')
-    elif pedido.frete_tipo == 'Correios':
-        linhas.append(
-            f'Frete dos Correios: R$ {frete:.2f} (pago à parte)'
-            if frete > 0 else
-            'Frete dos Correios: a combinar (pago à parte)'
-        )
-    else:
-        linhas.append('Retirada em Surubim: sem custo')
+    linhas.append('Frete: a combinar (pago à parte)')
     if pedido.forma_pagamento == 'FORA_DO_SITE':
         linhas.extend([f'Total do pedido: R$ {total:.2f}', 'Status: pago fora do site'])
     else:
@@ -5331,12 +5265,7 @@ def url_whatsapp_pedido_cartao(pedido):
         '',
         f'Subtotal: R$ {subtotal:.2f}',
     ]
-    if pedido.frete_tipo == 'Excursão':
-        linhas.append(f'Frete por excursão: R$ {frete:.2f} (incluído no pagamento)')
-    elif pedido.frete_tipo == 'Correios':
-        linhas.append(f'Frete dos Correios: R$ {frete:.2f} (pago à parte)')
-    else:
-        linhas.append('Retirada em Surubim: sem custo')
+    linhas.append('Frete: a combinar (pago à parte)')
     linhas.extend([f'Total do pedido: R$ {total:.2f}', 'Status: aguardando pagamento com cartão'])
     if pedido.observacao:
         linhas.extend(['', f'Observação: {pedido.observacao}'])
@@ -5442,8 +5371,8 @@ def api_resumo_pedido(pedido_id):
                 } for item in itens],
                 'subtotal': subtotal,
                 'frete': frete,
-                'tipo_frete': pedido.frete_tipo,
-                'frete_incluido': pedido.frete_tipo == 'Excursão',
+                'tipo_frete': 'Correios',
+                'frete_incluido': False,
                 'desconto': 0,
                 'total': total,
                 'forma_pagamento': {

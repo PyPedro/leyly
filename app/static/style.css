@@ -1261,43 +1261,6 @@ body {
     background: var(--bg-surface);
 }
 
-.frete-box {
-    display: flex;
-    gap: 8px;
-    margin-bottom: 12px;
-}
-
-.frete-box input {
-    flex-grow: 1;
-    padding: 10px;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    font-size: 12px;
-    outline: none;
-    background: #fff;
-}
-
-.frete-box button {
-    padding: 10px 15px;
-    background: var(--brand-purple);
-    color: #fff;
-    border: none;
-    border-radius: 4px;
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
-    letter-spacing: 0.5px;
-    transition: background 0.2s;
-}
-
-.frete-box button:hover {
-    background: var(--brand-purple-dark);
-}
-
-.frete-resultado {
-    margin-bottom: 15px;
-}
-
 .total-row {
     display: flex;
     justify-content: space-between;

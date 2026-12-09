@@ -4,9 +4,6 @@ const CHAVE_RETOMADA_CHECKOUT = 'leyly_checkout_pendente';
 const CHAVE_CHECKOUT_IDEMPOTENCIA = 'leyly_checkout_idempotency_key';
 let pedidoAtualId = null;
 let carrinhoLocalDisponivel = false;
-const fretesValidos = ['Correios', 'Excursão', 'Retirada em Surubim'];
-let freteSelecionadoValor = 0;
-let freteSelecionadoTipo = 'Não selecionado';
 let produtoTemp = null;
 let carrinhoInicializado = false;
 let carrinhoReservadoNoInicio = false;
@@ -72,7 +69,6 @@ function mesmaVariacaoCarrinho(itemA, itemB) {
 function salvarRetomadaCheckout() {
     try {
         sessionStorage.setItem(CHAVE_RETOMADA_CHECKOUT, JSON.stringify({
-            frete_tipo: freteSelecionadoTipo,
             forma_pagamento: document.querySelector('input[name="metodoPagamento"]:checked')?.value || 'pix',
             observacao: observacaoPedido,
         }));
@@ -91,7 +87,6 @@ function carregarRetomadaCheckout() {
         const dados = JSON.parse(valorSalvo);
         if (
             !dados
-            || !fretesValidos.includes(dados.frete_tipo)
             || !['pix', 'cartao'].includes(dados.forma_pagamento)
             || typeof dados.observacao !== 'string'
         ) {
@@ -449,13 +444,10 @@ function resetarPedidoExpirado() {
     carrinhoInicializado = true;
     carrinhoReservadoNoInicio = false;
     reservaInicialCarrinho = [];
-    freteSelecionadoValor = 0;
-    freteSelecionadoTipo = 'Não selecionado';
     observacaoPedido = '';
 
     const campoObservacao = document.getElementById('observacaoPedido');
     if (campoObservacao) campoObservacao.value = '';
-    document.querySelectorAll('input[name="opcaoFrete"]').forEach(opcao => { opcao.checked = false; });
     atualizarResumoFrete();
     atualizarCarrinho(false);
     limparCarrinhoLocal();
@@ -879,11 +871,9 @@ async function confirmarIdentificacaoCliente(evento) {
             const endpoint = usuarioLogado ? '/api/carrinho/sync' : '/api/carrinho/visitante';
             const corpo = {
                 carrinho: carrinhoNovo,
-                frete_tipo: freteSelecionadoTipo,
             };
             if (usuarioLogado) {
                 corpo.pedido_id = pedidoAtualId;
-                corpo.frete = freteSelecionadoValor;
                 corpo.observacao = observacaoPedido;
             } else {
                 corpo.nome = nome;
@@ -1005,8 +995,6 @@ function atualizarEstadoBotaoCheckout() {
         0,
     );
     const metodoPagamento = document.querySelector('input[name="metodoPagamento"]:checked')?.value;
-    const radioFrete = document.querySelector('input[name="opcaoFrete"]:checked');
-    const tipoFrete = radioFrete?.getAttribute('data-tipo') || freteSelecionadoTipo;
     const itemEstoqueInsuficiente = carrinho.find(item =>
         item.estoqueMax !== null
         && item.estoqueMax !== undefined
@@ -1025,8 +1013,6 @@ function atualizarEstadoBotaoCheckout() {
         pendencia = `Estoque insuficiente para ${itemEstoqueInsuficiente.nome}, tamanho ${itemEstoqueInsuficiente.tamanho}. Ajuste a quantidade para continuar.`;
     } else if (!['pix', 'cartao'].includes(metodoPagamento)) {
         pendencia = 'Selecione PIX ou Cartão de Crédito.';
-    } else if (!fretesValidos.includes(tipoFrete)) {
-        pendencia = 'Escolha uma forma de envio para liberar a finalização.';
     }
 
     botaoCheckout.disabled = false;
@@ -1158,10 +1144,9 @@ function atualizarCarrinho(sincronizarServidor = true) {
         if (cartSubtotal) cartSubtotal.innerText = `R$ ${subtotal.toFixed(2).replace('.', ',')}`;
         atualizarProgressoMinimoAtacado(subtotal);
 
-        const totalNoFechamento = subtotal + (freteSelecionadoTipo === 'Excursão' ? 10 : 0);
-        if (cartDrawerTotal) cartDrawerTotal.innerText = `R$ ${totalNoFechamento.toFixed(2).replace('.', ',')}`;
+        if (cartDrawerTotal) cartDrawerTotal.innerText = `R$ ${subtotal.toFixed(2).replace('.', ',')}`;
         const cartDrawerTotalLabel = document.getElementById('cartDrawerTotalLabel');
-        if (cartDrawerTotalLabel) cartDrawerTotalLabel.textContent = freteSelecionadoTipo === 'Excursão' ? 'Total no fechamento:' : 'Total dos produtos:';
+        if (cartDrawerTotalLabel) cartDrawerTotalLabel.textContent = 'Total do pedido:';
     }
 
     atualizarEstadoBotaoCheckout();
@@ -1211,8 +1196,6 @@ function sincronizarCarrinhoServidor(atividadeCliente = true, duranteFinalizacao
                     body: JSON.stringify({
                         carrinho,
                         pedido_id: pedidoAtualId,
-                        frete: freteSelecionadoValor,
-                        frete_tipo: freteSelecionadoTipo,
                         observacao: observacaoPedido,
                         atividade_cliente: atividadeCliente,
                     }),
@@ -1301,7 +1284,6 @@ function sincronizarCarrinhoVisitante(atividadeCliente = true) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     carrinho,
-                    frete_tipo: freteSelecionadoTipo,
                     atividade_cliente: atividadeCliente,
                 }),
             });
@@ -1394,34 +1376,22 @@ async function restaurarCarrinhoSalvo(retomadaCheckout = null) {
         reservaInicialCarrinho = itensSalvos.map(item => ({ ...item }));
         carrinhoReservadoNoInicio = ['ABERTO', 'PAGAMENTO'].includes(dados.status) && itensSalvos.length > 0;
 
-        freteSelecionadoTipo = retomadaCheckout?.frete_tipo || dados.frete_tipo || 'Não selecionado';
-        if (!fretesValidos.includes(freteSelecionadoTipo)) freteSelecionadoTipo = 'Não selecionado';
-        freteSelecionadoValor = freteSelecionadoTipo === 'Excursão' ? 10 : 0;
         observacaoPedido = retomadaCheckout?.observacao ?? dados.observacao ?? '';
         const observacaoInput = document.getElementById('observacaoPedido');
         if (observacaoInput) observacaoInput.value = observacaoPedido;
         const linhaFrete = document.getElementById('rowFrete');
         const valorFrete = document.getElementById('cartFreteValue');
-        if (linhaFrete && valorFrete && (freteSelecionadoTipo !== 'Não selecionado' || freteSelecionadoValor > 0)) {
+        if (linhaFrete && valorFrete) {
             linhaFrete.style.display = 'flex';
-            valorFrete.innerText = freteSelecionadoTipo === 'Correios' ? 'A combinar' : `R$ ${freteSelecionadoValor.toFixed(2).replace('.', ',')}`;
+            valorFrete.innerText = 'A combinar / Pago à parte';
         }
         const labelFrete = document.getElementById('cartFreteLabel');
-        if (labelFrete && freteSelecionadoTipo === 'Retirada em Surubim') labelFrete.textContent = 'Retirada em Surubim:';
-        else if (labelFrete && freteSelecionadoTipo === 'Excursão') labelFrete.textContent = 'Taxa de excursão (incluída no fechamento):';
-        const opcaoCorreios = document.querySelector('input[name="opcaoFrete"][data-tipo="Correios"]');
-        if (opcaoCorreios) opcaoCorreios.checked = freteSelecionadoTipo === 'Correios';
-        const opcaoRetirada = document.querySelector('input[name="opcaoFrete"][data-tipo="Retirada em Surubim"]');
-        if (opcaoRetirada) opcaoRetirada.checked = freteSelecionadoTipo === 'Retirada em Surubim';
-        const opcaoExcursao = document.querySelector('input[name="opcaoFrete"][data-tipo="Excursão"]');
-        if (opcaoExcursao) opcaoExcursao.checked = freteSelecionadoTipo === 'Excursão';
+        if (labelFrete) labelFrete.textContent = 'Frete:';
         if (retomadaCheckout) {
             const opcaoPagamento = document.querySelector(`input[name="metodoPagamento"][value="${retomadaCheckout.forma_pagamento}"]`);
             if (opcaoPagamento) opcaoPagamento.checked = true;
         }
         atualizarResumoFrete();
-        const cep = String(dados.endereco || '').match(/CEP:\s*(\d{8})/i)?.[1];
-        if (cep && document.getElementById('cepInput')) document.getElementById('cepInput').value = cep;
         carrinhoInicializado = true;
         atualizarCarrinho(false);
 
@@ -1444,76 +1414,15 @@ async function restaurarCarrinhoSalvo(retomadaCheckout = null) {
     }
 }
 
-function consultarCepEntrega() {
-    const cepInput = document.getElementById('cepInput');
-    const resultado = document.getElementById('cepResultado');
-    if (!cepInput || !resultado) return;
-
-    const cep = cepInput.value.replace(/\D/g, '');
-    if (cep.length !== 8) {
-        resultado.textContent = 'Digite um CEP válido com 8 dígitos.';
-        return;
-    }
-
-    resultado.textContent = 'Consultando endereço...';
-    fetch('/consultar-cep', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cep }),
-    })
-    .then(async resposta => {
-        const dados = await resposta.json();
-        if (!resposta.ok || !dados.sucesso) throw new Error(dados.mensagem || 'Não foi possível consultar o CEP.');
-        resultado.textContent = `Endereço de entrega: ${dados.endereco_destino}`;
-    })
-    .catch(erro => {
-        resultado.textContent = erro.message || 'Não foi possível consultar o CEP.';
-    });
-}
-
-function selecionarFrete(valor, tipoTransportadora) {
-    freteSelecionadoValor = tipoTransportadora === 'Excursão' ? 10 : 0;
-    freteSelecionadoTipo = tipoTransportadora;
-    document.querySelectorAll('.pickup-option.checkout-needs-attention')
-        .forEach(opcao => opcao.classList.remove('checkout-needs-attention'));
-
-    atualizarResumoFrete();
-    atualizarCarrinho();
-}
-
 function atualizarResumoFrete() {
     const rowFrete = document.getElementById('rowFrete');
     const cartFreteValue = document.getElementById('cartFreteValue');
-    const excursaoBox = document.getElementById('excursaoAvisoBox');
     const labelFrete = document.getElementById('cartFreteLabel');
-    const cartShippingNote = document.getElementById('cartShippingNote');
-    const tipo = freteSelecionadoTipo;
-    const valor = tipo === 'Excursão' ? 10 : tipo === 'Retirada em Surubim' ? 0 : freteSelecionadoValor;
-    const selecionado = fretesValidos.includes(tipo);
-
     if (rowFrete && cartFreteValue) {
-        rowFrete.style.display = selecionado ? 'flex' : 'none';
-        if (labelFrete) labelFrete.textContent = tipo === 'Retirada em Surubim' ? 'Retirada em Surubim:' : tipo === 'Excursão' ? 'Taxa de excursão (incluída no fechamento):' : 'Frete Correios (a combinar):';
-        cartFreteValue.innerText = tipo === 'Correios' ? 'A combinar' : `R$ ${valor.toFixed(2).replace('.', ',')}`;
+        rowFrete.style.display = 'flex';
+        cartFreteValue.innerText = 'A combinar / Pago à parte';
     }
-    if (excursaoBox) {
-        if (tipo === 'Excursão') {
-            excursaoBox.style.display = 'block';
-            excursaoBox.innerHTML = '<strong>Taxa fixa de R$ 10,00 incluída no valor do boleto.</strong> Os detalhes da excursão serão combinados depois.';
-        } else if (tipo === 'Retirada em Surubim') {
-            excursaoBox.style.display = 'block';
-            excursaoBox.innerHTML = '<strong>Retirada em Surubim sem custo de envio.</strong>';
-        } else {
-            excursaoBox.style.display = 'none';
-        }
-    }
-    if (cartShippingNote) {
-        cartShippingNote.textContent = tipo === 'Excursão'
-            ? 'O valor do fechamento inclui os produtos e a taxa de excursão de R$ 10,00.'
-            : tipo === 'Retirada em Surubim'
-                ? 'Sem custo de envio.'
-                : 'O boleto inclui somente os produtos. O frete dos Correios será combinado e pago à parte.';
-    }
+    if (labelFrete) labelFrete.textContent = 'Frete:';
 }
 
 function esvaziarCarrinhoPedido() {
@@ -1522,13 +1431,10 @@ function esvaziarCarrinhoPedido() {
     pedidoAtualId = null;
     carrinhoReservadoNoInicio = false;
     reservaInicialCarrinho = [];
-    freteSelecionadoValor = 0;
-    freteSelecionadoTipo = 'Não selecionado';
     observacaoPedido = '';
 
     const campoObservacao = document.getElementById('observacaoPedido');
     if (campoObservacao) campoObservacao.value = '';
-    document.querySelectorAll('input[name="opcaoFrete"]').forEach(opcao => { opcao.checked = false; });
     atualizarResumoFrete();
     atualizarCarrinho(false);
     limparCarrinhoLocal();
@@ -1560,9 +1466,8 @@ function mostrarPagamentoPix(data) {
         (total, item) => total + Math.round(Number(item.preco || 0) * 100) * Number(item.quantidade || 0),
         0,
     );
-    const totalCentavos = subtotalCentavos + (freteSelecionadoTipo === 'Excursão' ? 1000 : 0);
     const total = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
-        .format(totalCentavos / 100);
+        .format(subtotalCentavos / 100);
 
     tituloPedido.textContent = `Pedido #${data.pedido_id} gerado com sucesso!`;
     resumoPedido.textContent = `${quantidadePecas} ${quantidadePecas === 1 ? 'peça' : 'peças'} • Total: ${total}`;
@@ -1592,8 +1497,6 @@ function iniciarNovoPedidoPix() {
     pedidoAtualId = null;
     carrinhoReservadoNoInicio = false;
     reservaInicialCarrinho = [];
-    freteSelecionadoValor = 0;
-    freteSelecionadoTipo = 'Não selecionado';
     observacaoPedido = '';
 
     const cartItems = document.getElementById('cartItems');
@@ -1634,7 +1537,6 @@ function iniciarNovoPedidoPix() {
     if (tituloGaveta) tituloGaveta.textContent = 'Seu Pedido (Atacado)';
     if (botaoCheckout) botaoCheckout.innerText = comprasAtivas ? 'Finalizar Pedido' : 'Compras pausadas';
     if (campoObservacao) campoObservacao.value = '';
-    document.querySelectorAll('input[name="opcaoFrete"]').forEach(opcao => { opcao.checked = false; });
     atualizarResumoFrete();
     limparChaveCheckoutIdempotencia();
     if (cartItems) cartItems.classList.add('is-empty');
@@ -1792,13 +1694,6 @@ async function finalizarPedido(event) {
         mostrarAviso('Aguarde a recuperação da sua sacola antes de finalizar o pedido.', 'Carregando pedido');
         return;
     }
-    if (!fretesValidos.includes(freteSelecionadoTipo)) {
-        mostrarPendenciaCheckout(
-            'Escolha uma forma de envio para continuar com o pedido.',
-            '.pickup-option input[name="opcaoFrete"]',
-        );
-        return;
-    }
     if (!['pix', 'cartao'].includes(metodoPagamento)) {
         mostrarAviso('Selecione PIX ou Cartão de Crédito antes de finalizar o pedido.', 'Forma de pagamento obrigatória');
         return;
@@ -1890,7 +1785,6 @@ async function finalizarPedido(event) {
             },
             body: JSON.stringify({
                 forma_pagamento: metodoPagamento,
-                frete_tipo: freteSelecionadoTipo,
                 observacao: observacaoPedido,
             }),
         });
