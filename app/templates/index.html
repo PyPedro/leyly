@@ -465,60 +465,64 @@
             </div>
         </div>
         <div id="cartFooter" class="cart-footer">
-            <button type="button" class="cart-continue-button" onclick="fecharCarrinho()">Continuar Comprando</button>
-            {% if usuario_logado and config.get('ONESIGNAL_APP_ID') %}
-            <button id="ativarNotificacoesCarrinho" class="btn-checkout" type="button" disabled style="margin: 0 0 12px; background: #475569;">Ativar lembretes da sacola</button>
-            <span id="statusNotificacoesCarrinho" role="status" aria-live="polite"></span>
-            {% endif %}
-            <div class="frete-box">
-                <input type="text" id="cepInput" placeholder="CEP para entrega (apenas números)" maxlength="8">
-                <button type="button" onclick="consultarCepEntrega()">Consultar CEP</button>
-            </div>
-            <div id="cepResultado" class="frete-resultado" role="status" aria-live="polite"></div>
-            <label class="pickup-option">
-                <input type="radio" name="opcaoFrete" value="0" data-tipo="Correios" onchange="selecionarFrete(0, 'Correios')">
-                <span><strong>Correios</strong><small>Frete a combinar e pago à parte</small></span>
-            </label>
-            <label class="pickup-option">
-                <input type="radio" name="opcaoFrete" value="0" data-tipo="Retirada em Surubim" onchange="selecionarFrete(0, 'Retirada em Surubim')">
-                <span><strong>Retirada em Surubim</strong><small>Sem custo de frete estimado</small></span>
-            </label>
-            <label class="pickup-option">
-                <input type="radio" name="opcaoFrete" value="10" data-tipo="Excursão" onchange="selecionarFrete(10, 'Excursão')">
-                <span><strong>Envio por excursão</strong><small>Taxa fixa de R$ 10,00 incluída no valor do boleto</small></span>
-            </label>
-            <div id="excursaoAvisoBox" role="status" aria-live="polite" style="display: none; margin: 0 0 12px; background: #fff3cd; border: 1px solid #ffeeba; color: #856404; padding: 10px; border-radius: 6px; font-size: 11px; line-height: 1.4;"></div>
-            <label class="order-note-label" for="observacaoPedido">Observações do pedido</label>
-            <textarea id="observacaoPedido" maxlength="2000" rows="3" placeholder="Instruções ou detalhes para este pedido (opcional)"></textarea>
-            <span id="observacaoPedidoStatus" class="order-note-status" role="status" aria-live="polite"></span>
-            
-            <div class="total-row"><strong>Subtotal de Produtos:</strong> <span id="cartSubtotal">R$ 0,00</span></div>
-            {% if not pedido_sem_minimo %}<div class="wholesale-minimum">
-                <div class="wholesale-minimum-copy"><span>Mínimo de atacado</span><strong>R$ 330,00</strong></div>
-                <div id="wholesaleMinimumProgress" class="wholesale-progress" role="progressbar" aria-label="Progresso até o mínimo de atacado" aria-valuemin="0" aria-valuemax="330" aria-valuenow="0"><span id="wholesaleProgress"></span></div>
-                <span id="wholesaleMinimumRemaining">Faltam R$ 330,00 para atingir o mínimo.</span>
-            </div>{% endif %}
-            
-            <div class="total-row" id="rowFrete" style="display: none;"><strong id="cartFreteLabel">Frete estimado (fora do total):</strong> <span id="cartFreteValue">R$ 0,00</span></div>
-            <div class="total-row total-final"><strong id="cartDrawerTotalLabel">Total dos produtos:</strong> <span id="cartDrawerTotal">R$ 0,00</span></div>
-            <small id="cartShippingNote" style="display: block; margin: 8px 0 12px; color: #777; font-size: 10px;">O frete dos Correios é combinado e pago à parte. A taxa da excursão, quando escolhida, entra no boleto.</small>
+            <div class="cart-checkout-content">
+                {% if usuario_logado and config.get('ONESIGNAL_APP_ID') %}
+                <button id="ativarNotificacoesCarrinho" class="btn-checkout" type="button" disabled style="margin: 0 0 12px; background: #475569;">Ativar lembretes da sacola</button>
+                <span id="statusNotificacoesCarrinho" role="status" aria-live="polite"></span>
+                {% endif %}
+                <div class="frete-box">
+                    <input type="text" id="cepInput" placeholder="CEP para entrega (apenas números)" maxlength="8">
+                    <button type="button" onclick="consultarCepEntrega()">Consultar CEP</button>
+                </div>
+                <div id="cepResultado" class="frete-resultado" role="status" aria-live="polite"></div>
+                <label class="pickup-option">
+                    <input type="radio" name="opcaoFrete" value="0" data-tipo="Correios" onchange="selecionarFrete(0, 'Correios')">
+                    <span><strong>Correios</strong><small>Frete a combinar e pago à parte</small></span>
+                </label>
+                <label class="pickup-option">
+                    <input type="radio" name="opcaoFrete" value="0" data-tipo="Retirada em Surubim" onchange="selecionarFrete(0, 'Retirada em Surubim')">
+                    <span><strong>Retirada em Surubim</strong><small>Sem custo de frete estimado</small></span>
+                </label>
+                <label class="pickup-option">
+                    <input type="radio" name="opcaoFrete" value="10" data-tipo="Excursão" onchange="selecionarFrete(10, 'Excursão')">
+                    <span><strong>Envio por excursão</strong><small>Taxa fixa de R$ 10,00 incluída no valor do boleto</small></span>
+                </label>
+                <div id="excursaoAvisoBox" role="status" aria-live="polite" style="display: none; margin: 0 0 12px; background: #fff3cd; border: 1px solid #ffeeba; color: #856404; padding: 10px; border-radius: 6px; font-size: 11px; line-height: 1.4;"></div>
+                <label class="order-note-label" for="observacaoPedido">Observações do pedido</label>
+                <textarea id="observacaoPedido" maxlength="2000" rows="3" placeholder="Instruções ou detalhes para este pedido (opcional)"></textarea>
+                <span id="observacaoPedidoStatus" class="order-note-status" role="status" aria-live="polite"></span>
 
-            <fieldset class="payment-methods">
-                <legend>Forma de pagamento</legend>
-                <label class="payment-method-option">
-                    <input type="radio" id="radioPix" name="metodoPagamento" value="pix" checked>
-                    <span>PIX (Aprovação Imediata)</span>
-                </label>
-                <label class="payment-method-option">
-                    <input type="radio" id="radioCartao" name="metodoPagamento" value="cartao">
-                    <span>Cartão de Crédito</span>
-                </label>
-            </fieldset>
-            <div id="avisoPagamentoCartao" class="payment-notice hidden" hidden role="status" aria-live="polite">
-                Para pagamentos no cartão, você será redirecionado(a) para a nossa vendedora no WhatsApp para finalizar a transação com segurança.
+                <div class="total-row"><strong>Subtotal de Produtos:</strong> <span id="cartSubtotal">R$ 0,00</span></div>
+                {% if not pedido_sem_minimo %}<div class="wholesale-minimum">
+                    <div class="wholesale-minimum-copy"><span>Mínimo de atacado</span><strong>R$ 330,00</strong></div>
+                    <div id="wholesaleMinimumProgress" class="wholesale-progress" role="progressbar" aria-label="Progresso até o mínimo de atacado" aria-valuemin="0" aria-valuemax="330" aria-valuenow="0"><span id="wholesaleProgress"></span></div>
+                    <span id="wholesaleMinimumRemaining">Faltam R$ 330,00 para atingir o mínimo.</span>
+                </div>{% endif %}
+
+                <div class="total-row" id="rowFrete" style="display: none;"><strong id="cartFreteLabel">Frete estimado (fora do total):</strong> <span id="cartFreteValue">R$ 0,00</span></div>
+                <div class="total-row total-final"><strong id="cartDrawerTotalLabel">Total dos produtos:</strong> <span id="cartDrawerTotal">R$ 0,00</span></div>
+                <small id="cartShippingNote" style="display: block; margin: 8px 0 12px; color: #777; font-size: 10px;">O frete dos Correios é combinado e pago à parte. A taxa da excursão, quando escolhida, entra no boleto.</small>
+
+                <fieldset class="payment-methods">
+                    <legend>Forma de pagamento</legend>
+                    <label class="payment-method-option">
+                        <input type="radio" id="radioPix" name="metodoPagamento" value="pix" checked>
+                        <span>PIX (Aprovação Imediata)</span>
+                    </label>
+                    <label class="payment-method-option">
+                        <input type="radio" id="radioCartao" name="metodoPagamento" value="cartao">
+                        <span>Cartão de Crédito</span>
+                    </label>
+                </fieldset>
+                <div id="avisoPagamentoCartao" class="payment-notice hidden" hidden role="status" aria-live="polite">
+                    Para pagamentos no cartão, você será redirecionado(a) para a nossa vendedora no WhatsApp para finalizar a transação com segurança.
+                </div>
+                <p id="checkoutBlocker" class="checkout-blocker" role="status" aria-live="polite" hidden></p>
             </div>
-            <p id="checkoutBlocker" class="checkout-blocker" role="status" aria-live="polite" hidden></p>
-            <button type="button" id="checkoutButton" class="btn-checkout" aria-describedby="checkoutBlocker">{{ 'Finalizar Pedido' if compras_ativas else 'Compras pausadas' }}</button>
+            <div class="cart-actions">
+                <button type="button" class="cart-continue-button" onclick="fecharCarrinho()">Continuar Comprando</button>
+                <button type="button" id="checkoutButton" class="btn-checkout" aria-describedby="checkoutBlocker">{{ 'Finalizar Pedido' if compras_ativas else 'Compras pausadas' }}</button>
+            </div>
         </div>
     </div>
 
