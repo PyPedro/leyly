@@ -32,7 +32,8 @@ def _mock_criacao_pagamento_pix(mock_sdk):
 
 def _criar_app_e_usuario(email='teste@leyly.com', senha='123456'):
     os.environ.pop('MERCADO_PAGO_ACCESS_TOKEN', None)
-    app = create_app()
+    with patch.dict(os.environ, {'DATABASE_URL': 'sqlite://'}):
+        app = create_app()
     app.config['TESTING'] = True
     with app.app_context():
         db.drop_all()

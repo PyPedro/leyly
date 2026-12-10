@@ -1346,8 +1346,12 @@
         let estoqueCarregado = false;
         let requisicaoPainelUnificado = 0;
         let requisicaoGraficosRelatorios = 0;
-        const CACHE_PEDIDOS_PREFIXO = 'admin:esteira:pedidos:v2:';
-        const CACHE_PEDIDOS_PREFIXO_ANTIGO = 'admin:esteira:pedidos:v1:';
+        const CACHE_PEDIDOS_PREFIXO = 'admin:esteira:pedidos:v3:';
+        const CACHE_PEDIDOS_PREFIXOS_ANTIGOS = [
+            'admin:esteira:pedidos:v1:',
+            'admin:esteira:pedidos:v2:'
+        ];
+        const CACHE_DASHBOARD_PREFIXO = 'admin:dashboard:v1:';
         const ESTADO_ESTEIRA_KEY = 'admin:esteira:estado:v1';
         let temporizadorSalvarEstadoEsteira = null;
         let rolagemEsteiraRestaurada = false;
@@ -1356,7 +1360,7 @@
             try {
                 for (let indice = sessionStorage.length - 1; indice >= 0; indice -= 1) {
                     const chave = sessionStorage.key(indice);
-                    if (chave && chave.startsWith(CACHE_PEDIDOS_PREFIXO_ANTIGO)) {
+                    if (chave && CACHE_PEDIDOS_PREFIXOS_ANTIGOS.some(prefixo => chave.startsWith(prefixo))) {
                         sessionStorage.removeItem(chave);
                     }
                 }
@@ -1386,6 +1390,49 @@
                 sessionStorage.setItem(chave, JSON.stringify(pedidos));
             } catch (erro) {
                 console.warn('Não foi possível salvar o cache da esteira.', erro);
+            }
+        }
+
+        function lerCacheDashboard(chave) {
+            try {
+                const cache = sessionStorage.getItem(chave);
+                if (!cache) return null;
+                const dados = JSON.parse(cache);
+                const metricas = [
+                    'faturamento',
+                    'ticket_medio',
+                    'pecas_vendidas',
+                    'taxa_abandono',
+                    'valor_perdido',
+                    'total_financeiro_estoque'
+                ];
+                const graficos = [
+                    'produtos_labels',
+                    'produtos_data',
+                    'clientes_labels',
+                    'clientes_data',
+                    'fretes_labels',
+                    'fretes_data'
+                ];
+                return dados && dados.kpis && metricas.every(campo =>
+                    Number.isFinite(dados.kpis[campo])
+                ) && dados.graficos && graficos.every(campo =>
+                    Array.isArray(dados.graficos[campo])
+                ) && Array.isArray(dados.risco_ruptura) &&
+                    dados.risco_ruptura.every(item => item && typeof item.nome === 'string')
+                    ? dados
+                    : null;
+            } catch (erro) {
+                console.warn('Não foi possível ler o cache do dashboard.', erro);
+                return null;
+            }
+        }
+
+        function salvarCacheDashboard(chave, dados) {
+            try {
+                sessionStorage.setItem(chave, JSON.stringify(dados));
+            } catch (erro) {
+                console.warn('Não foi possível salvar o cache do dashboard.', erro);
             }
         }
 
@@ -1444,7 +1491,12 @@
             try {
                 for (let indice = sessionStorage.length - 1; indice >= 0; indice -= 1) {
                     const chave = sessionStorage.key(indice);
-                    if (chave && (chave.startsWith(CACHE_PEDIDOS_PREFIXO) || chave === ESTADO_ESTEIRA_KEY)) {
+                    if (chave && (
+                        chave.startsWith(CACHE_PEDIDOS_PREFIXO)
+                        || CACHE_PEDIDOS_PREFIXOS_ANTIGOS.some(prefixo => chave.startsWith(prefixo))
+                        || chave.startsWith(CACHE_DASHBOARD_PREFIXO)
+                        || chave === ESTADO_ESTEIRA_KEY
+                    )) {
                         sessionStorage.removeItem(chave);
                     }
                 }
@@ -1969,12 +2021,45 @@
             }
         }
 
+        function renderizarDashboard(data) {
+            document.getElementById('kpi-fat').innerText = 'R$ ' + data.kpis.faturamento.toFixed(2).replace('.', ',');
+            document.getElementById('kpi-tm').innerText = 'R$ ' + data.kpis.ticket_medio.toFixed(2).replace('.', ',');
+            document.getElementById('kpi-pecas').innerText = data.kpis.pecas_vendidas;
+            document.getElementById('kpi-abandono').innerText = data.kpis.taxa_abandono.toFixed(1) + '%';
+            document.getElementById('kpi-perdido').innerText = 'R$ ' + data.kpis.valor_perdido.toFixed(2).replace('.', ',');
+            document.getElementById('kpi-estoque-valor').innerText = Number(data.kpis.total_financeiro_estoque).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+            const rupturaEl = document.getElementById('ruptura-list');
+            if(data.risco_ruptura.length === 0) {
+                rupturaEl.innerHTML = '<div style="padding: 15px; font-size: 13px; color: var(--text-muted); text-align: center;">Estoque 100% saudável.</div>';
+            } else {
+                rupturaEl.innerHTML = data.risco_ruptura.map(i => `<div class="list-item"><div class="list-item-left"><strong>${i.nome}</strong><span>📦 Restam: ${i.estoque} un.</span></div><div class="list-item-right"><span class="tag-status danger">Ruptura</span></div></div>`).join('');
+            }
+
+            if(abcChartInstance) abcChartInstance.destroy();
+            abcChartInstance = new Chart(document.getElementById('abcChart'), { type: 'bar', data: { labels: data.graficos.produtos_labels, datasets: [{ label: 'Qtd Vendida', data: data.graficos.produtos_data, backgroundColor: '#0f172a', borderRadius: 4 }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false } } } } });
+
+            if(freteChartInstance) freteChartInstance.destroy();
+            freteChartInstance = new Chart(document.getElementById('freteChart'), { type: 'doughnut', data: { labels: data.graficos.fretes_labels, datasets: [{ data: data.graficos.fretes_data, backgroundColor: ['#2563eb', '#10b981', '#f59e0b', '#cbd5e1'] }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '65%', plugins: { legend: { position: 'right', labels: { boxWidth: 10, font: { size: 11, family: 'Inter' } } } } } });
+
+            if(clientesChartInstance) clientesChartInstance.destroy();
+            clientesChartInstance = new Chart(document.getElementById('clientesChart'), { type: 'bar', data: { labels: data.graficos.clientes_labels, datasets: [{ label: 'Pedidos pagos', data: data.graficos.clientes_data, backgroundColor: '#2563eb', borderRadius: 4 }] }, options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, ticks: { stepSize: 1 } }, y: { grid: { display: false } } } } });
+            dashboardCarregado = true;
+            document.getElementById('page-dashboard').setAttribute('aria-busy', 'false');
+            document.getElementById('dashboard-load-error').hidden = true;
+            document.querySelectorAll('#page-dashboard .kpi-value.admin-skeleton:not(#kpi-abertos):not(#kpi-pagamento)')
+                .forEach(elemento => elemento.classList.remove('admin-skeleton'));
+        }
+
         function carregarPainelUnificado() {
             const requisicaoAtual = ++requisicaoPainelUnificado;
             const periodoAtual = tipoAcessoAdmin === 'admin' ? parametrosPeriodoAdmin() : '';
             if (tipoAcessoAdmin === 'admin' && paginaAdminAtiva === 'dashboard') {
                 document.getElementById('periodo-resumo-dashboard').textContent = textoPeriodoAdmin();
                 document.getElementById('periodo-resumo-relatorios').textContent = textoPeriodoAdmin();
+                const chaveCacheDashboard = `${CACHE_DASHBOARD_PREFIXO}${periodoAtual}`;
+                const dashboardEmCache = lerCacheDashboard(chaveCacheDashboard);
+                if (dashboardEmCache) renderizarDashboard(dashboardEmCache);
                 fetch(`/api/admin/dashboard${periodoAtual}`).then(async resposta => {
                     const data = await resposta.json();
                     if (!resposta.ok || !data.kpis || !data.graficos ||
@@ -1984,33 +2069,8 @@
                     return data;
                 }).then(data => {
                     if (requisicaoAtual !== requisicaoPainelUnificado) return;
-                    document.getElementById('kpi-fat').innerText = 'R$ ' + data.kpis.faturamento.toFixed(2).replace('.', ',');
-                    document.getElementById('kpi-tm').innerText = 'R$ ' + data.kpis.ticket_medio.toFixed(2).replace('.', ',');
-                    document.getElementById('kpi-pecas').innerText = data.kpis.pecas_vendidas;
-                    document.getElementById('kpi-abandono').innerText = data.kpis.taxa_abandono.toFixed(1) + '%';
-                    document.getElementById('kpi-perdido').innerText = 'R$ ' + data.kpis.valor_perdido.toFixed(2).replace('.', ',');
-                    document.getElementById('kpi-estoque-valor').innerText = Number(data.kpis.total_financeiro_estoque).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-
-                    const rupturaEl = document.getElementById('ruptura-list');
-                    if(data.risco_ruptura.length === 0) {
-                        rupturaEl.innerHTML = '<div style="padding: 15px; font-size: 13px; color: var(--text-muted); text-align: center;">Estoque 100% saudável.</div>';
-                    } else {
-                        rupturaEl.innerHTML = data.risco_ruptura.map(i => `<div class="list-item"><div class="list-item-left"><strong>${i.nome}</strong><span>📦 Restam: ${i.estoque} un.</span></div><div class="list-item-right"><span class="tag-status danger">Ruptura</span></div></div>`).join('');
-                    }
-
-                    if(abcChartInstance) abcChartInstance.destroy();
-                    abcChartInstance = new Chart(document.getElementById('abcChart'), { type: 'bar', data: { labels: data.graficos.produtos_labels, datasets: [{ label: 'Qtd Vendida', data: data.graficos.produtos_data, backgroundColor: '#0f172a', borderRadius: 4 }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false } } } } });
-
-                    if(freteChartInstance) freteChartInstance.destroy();
-                    freteChartInstance = new Chart(document.getElementById('freteChart'), { type: 'doughnut', data: { labels: data.graficos.fretes_labels, datasets: [{ data: data.graficos.fretes_data, backgroundColor: ['#2563eb', '#10b981', '#f59e0b', '#cbd5e1'] }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '65%', plugins: { legend: { position: 'right', labels: { boxWidth: 10, font: { size: 11, family: 'Inter' } } } } } });
-
-                    if(clientesChartInstance) clientesChartInstance.destroy();
-                    clientesChartInstance = new Chart(document.getElementById('clientesChart'), { type: 'bar', data: { labels: data.graficos.clientes_labels, datasets: [{ label: 'Pedidos pagos', data: data.graficos.clientes_data, backgroundColor: '#2563eb', borderRadius: 4 }] }, options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, ticks: { stepSize: 1 } }, y: { grid: { display: false } } } } });
-                    dashboardCarregado = true;
-                    document.getElementById('page-dashboard').setAttribute('aria-busy', 'false');
-                    document.getElementById('dashboard-load-error').hidden = true;
-                    document.querySelectorAll('#page-dashboard .kpi-value.admin-skeleton:not(#kpi-abertos):not(#kpi-pagamento)')
-                        .forEach(elemento => elemento.classList.remove('admin-skeleton'));
+                    salvarCacheDashboard(chaveCacheDashboard, data);
+                    renderizarDashboard(data);
                 }).catch(erro => {
                     if (requisicaoAtual === requisicaoPainelUnificado) {
                         console.error('Não foi possível carregar as métricas do painel.', erro);
@@ -2568,9 +2628,30 @@
             });
         }
 
-        function abrirModalPedido(id) {
+        async function abrirModalPedido(id) {
             const p = bancoDePedidos[id];
             if(!p) return;
+
+            if (!p.detalhes_carregados) {
+                try {
+                    const resposta = await fetch(`/api/admin/pedidos/${Number(id)}`);
+                    const detalhes = await resposta.json();
+                    if (!resposta.ok || !Array.isArray(detalhes.itens) ||
+                        detalhes.itens.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+                        throw new Error(detalhes.mensagem || 'Não foi possível carregar os detalhes do pedido.');
+                    }
+                    p.itens = detalhes.itens.map((item, indice) => ({
+                        ...(p.itens[indice] || {}),
+                        ...item
+                    }));
+                    p.detalhes_carregados = true;
+                    bancoDePedidos[id] = p;
+                } catch (erro) {
+                    console.error('Não foi possível carregar os detalhes do pedido.', erro);
+                    alert(erro.message || 'Não foi possível carregar os detalhes do pedido.');
+                    return;
+                }
+            }
 
             document.getElementById('detalhe_numero').innerText = p.numero_separacao
                 ? `PEDIDO PAGO #${p.numero_separacao} · REGISTRO #${p.id}`

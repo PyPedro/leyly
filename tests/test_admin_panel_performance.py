@@ -1,13 +1,21 @@
+import gzip
 import json
 import logging
 
+from flask import jsonify
 from werkzeug.security import generate_password_hash
-from sqlalchemy import event
+from sqlalchemy import event, inspect
 from sqlalchemy.dialects import postgresql
 
 from app import create_app, db
-from app.models import Admin, Pedido, Produto, Usuario
-from app.routes import _consulta_clientes_dashboard, _consulta_fretes_dashboard
+from app.models import Admin, EstoqueMovimento, Pedido, Produto, Usuario
+from app.routes import (
+    ADMIN_PANEL_CACHE_TTL_SECONDS,
+    _consulta_clientes_dashboard,
+    _consulta_fretes_dashboard,
+    _get_admin_panel_cache,
+    _set_admin_panel_cache,
+)
 
 
 def _criar_app_admin(monkeypatch):
@@ -209,7 +217,79 @@ def test_listagem_de_pedidos_descarta_campos_pesados_dos_itens(monkeypatch):
     assert 'imagem_url' in item
     assert 'imagem_base64' not in item
     assert 'snapshot_produto' not in item
-    assert len(resposta.data) < 10_000
+    assert item['subtotal'] == 25
+    assert len(resposta.data) < 150_000
+
+    with app.test_client() as client:
+        _login(client)
+        detalhes = client.get(f"/api/admin/pedidos/{ids['pedido_aberto']}")
+
+    assert detalhes.status_code == 200
+    item_completo = detalhes.get_json()['itens'][0]
+    assert item_completo['imagem_base64'].endswith('A' * 100_000)
+    assert item_completo['snapshot_produto']['dados_legados'] == 'B' * 100_000
+
+
+def test_cache_painel_tem_ttl_de_60_segundos(monkeypatch):
+    app, _ = _criar_app_admin(monkeypatch)
+    agora = [100.0]
+    monkeypatch.setattr('app.routes.time.monotonic', lambda: agora[0])
+    assert ADMIN_PANEL_CACHE_TTL_SECONDS == 60
+
+    with app.app_context():
+        _set_admin_panel_cache(('teste-ttl',), {'valor': 1})
+        agora[0] += 59
+        assert _get_admin_panel_cache(('teste-ttl',)) == {'valor': 1}
+        agora[0] += 2
+        assert _get_admin_panel_cache(('teste-ttl',)) is None
+
+
+def test_cache_painel_e_invalidado_por_movimentacao_de_estoque(monkeypatch):
+    app, ids = _criar_app_admin(monkeypatch)
+    with app.app_context():
+        _set_admin_panel_cache(('dashboard', None, None), {'valor': 1})
+        db.session.add(EstoqueMovimento(
+            produto_id=ids['produto'],
+            cor='Verde',
+            tamanho='M',
+            quantidade=1,
+            tipo='ENTRADA',
+            origem='AJUSTE',
+        ))
+        db.session.commit()
+        assert _get_admin_panel_cache(('dashboard', None, None)) is None
+
+
+def test_indices_de_pedido_sao_criados_com_create_index_if_not_exists(monkeypatch):
+    monkeypatch.setenv('DATABASE_URL', 'sqlite://')
+    app = create_app()
+    with app.app_context():
+        indices = {
+            indice['name']
+            for indice in inspect(db.engine).get_indexes('pedido')
+        }
+
+    assert {
+        'ix_pedido_status',
+        'ix_pedido_criado_em',
+        'ix_pedido_data_pagamento',
+        'ix_pedido_usuario_id',
+    }.issubset(indices)
+
+
+def test_respostas_json_maiores_sao_comprimidas_com_gzip(monkeypatch):
+    app, _ = _criar_app_admin(monkeypatch)
+    app.add_url_rule(
+        '/_teste-json-grande',
+        view_func=lambda: jsonify({'conteudo': 'x' * 2048}),
+    )
+
+    with app.test_client() as client:
+        resposta = client.get('/_teste-json-grande', headers={'Accept-Encoding': 'gzip'})
+
+    assert resposta.headers['Content-Encoding'] == 'gzip'
+    assert 'Accept-Encoding' in resposta.headers['Vary']
+    assert json.loads(gzip.decompress(resposta.data)) == {'conteudo': 'x' * 2048}
 
 
 def test_cache_do_painel_e_invalidado_apos_alterar_pedido_ou_estoque(monkeypatch):
@@ -268,11 +348,14 @@ def test_rotas_do_painel_nao_retorna_sucesso_vazio_quando_nao_autorizado(monkeyp
     with app.test_client() as client:
         pedidos = client.get('/api/admin/pedidos')
         dashboard = client.get('/api/admin/dashboard')
+        detalhes = client.get('/api/admin/pedidos/1')
 
     assert pedidos.status_code == 403
     assert pedidos.get_json()['sucesso'] is False
     assert dashboard.status_code == 403
     assert dashboard.get_json()['sucesso'] is False
+    assert detalhes.status_code == 403
+    assert detalhes.get_json()['sucesso'] is False
 
 
 def test_admin_mostra_estado_de_carregamento_nos_kpis_e_colunas(monkeypatch):

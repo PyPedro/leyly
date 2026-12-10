@@ -19,14 +19,14 @@ import hashlib
 import unicodedata
 import threading
 import time
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from urllib.parse import urlparse
 
 main_bp = Blueprint('main', __name__)
-ADMIN_PANEL_CACHE_TTL_SECONDS = 20
+ADMIN_PANEL_CACHE_TTL_SECONDS = 60
 ADMIN_PANEL_CACHE_EXTENSION_KEY = 'admin_panel_response_cache'
 VALOR_MINIMO_ATACADO = 330.00
 TEMPO_INATIVIDADE_CARRINHO_MINUTOS = 45
@@ -111,7 +111,14 @@ def _invalidar_cache_painel(app):
 
 @event.listens_for(Session, 'before_flush')
 def _marcar_cache_painel_para_invalidacao(session_db, flush_context, instances):
-    modelos_painel = (Pedido, CarrinhoVisitante, Produto, ProdutoImagem, Usuario)
+    modelos_painel = (
+        Pedido,
+        CarrinhoVisitante,
+        Produto,
+        ProdutoImagem,
+        Usuario,
+        EstoqueMovimento,
+    )
     if any(
         isinstance(objeto, modelos_painel)
         for conjunto in (session_db.new, session_db.dirty, session_db.deleted)
@@ -245,7 +252,22 @@ def data_dentro_periodo(data, inicio, fim_exclusivo):
 
 def item_pedido_para_painel(item):
     campos = ('id', 'nome', 'cor', 'tamanho', 'quantidade', 'preco', 'codigo', 'referencia')
-    return {campo: item[campo] for campo in campos if campo in item}
+    item_resumido = {campo: item[campo] for campo in campos if campo in item}
+    if 'preco' in item and 'quantidade' in item:
+        try:
+            preco = Decimal(str(item['preco'] or 0))
+            quantidade = int(item['quantidade'] or 0)
+            if not preco.is_finite() or preco < 0 or quantidade < 0:
+                raise ValueError('Valores inválidos para subtotal do item.')
+            preco_centavos = (preco * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+            item_resumido['subtotal'] = float(preco_centavos * quantidade / 100)
+        except (InvalidOperation, TypeError, ValueError, OverflowError):
+            if has_app_context():
+                current_app.logger.warning(
+                    'Não foi possível calcular o subtotal de um item no painel.',
+                    exc_info=True,
+                )
+    return item_resumido
 
 
 def data_referencia_pedido(pedido):
@@ -2275,6 +2297,36 @@ def api_admin_pedidos():
     resposta = jsonify(resultado)
     resposta.headers['Cache-Control'] = 'private, no-store'
     return resposta
+
+
+@main_bp.route('/api/admin/pedidos/<int:pedido_id>')
+@role_required('admin', 'vendedora')
+def api_admin_detalhe_pedido(pedido_id):
+    pedido = Pedido.query.options(load_only(Pedido.id, Pedido.itens)).filter_by(
+        id=pedido_id,
+    ).first()
+    if pedido is None:
+        return jsonify({"sucesso": False, "mensagem": "Pedido não encontrado."}), 404
+    try:
+        itens = json.loads(pedido.itens or '[]')
+    except (TypeError, json.JSONDecodeError):
+        current_app.logger.exception(
+            'Não foi possível carregar os detalhes do pedido %s.',
+            pedido_id,
+        )
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "Não foi possível carregar os itens deste pedido.",
+        }), 500
+    if not isinstance(itens, list) or any(not isinstance(item, dict) for item in itens):
+        return jsonify({
+            "sucesso": False,
+            "mensagem": "Os itens deste pedido estão em formato inválido.",
+        }), 409
+    resposta = jsonify({"id": pedido.id, "itens": itens})
+    resposta.headers['Cache-Control'] = 'private, no-store'
+    return resposta
+
 
 @main_bp.route('/admin/api/buscar-produtos')
 @role_required('admin', 'vendedora')

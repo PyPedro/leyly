@@ -1,9 +1,10 @@
+import gzip
 import json
 import os
 import shutil
 from datetime import timedelta
 
-from flask import Flask
+from flask import Flask, request
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager
 from sqlalchemy import inspect, text
@@ -305,6 +306,24 @@ def create_app():
             conexao.execute(text(
                 'CREATE INDEX IF NOT EXISTS ix_pedido_payment_id ON pedido (payment_id)'
             ))
+            for coluna in ('status', 'criado_em', 'data_pagamento', 'usuario_id'):
+                conexao.execute(text(
+                    f'CREATE INDEX IF NOT EXISTS ix_pedido_{coluna} ON pedido ({coluna})'
+                ))
+
+        tabelas = set(inspect(db.engine).get_table_names())
+        if 'item_pedido' in tabelas:
+            colunas_item_pedido = {
+                coluna['name']
+                for coluna in inspect(db.engine).get_columns('item_pedido')
+            }
+            with db.engine.begin() as conexao:
+                for coluna in ('pedido_id', 'produto_id'):
+                    if coluna in colunas_item_pedido:
+                        conexao.execute(text(
+                            f'CREATE INDEX IF NOT EXISTS ix_item_pedido_{coluna} '
+                            f'ON item_pedido ({coluna})'
+                        ))
 
         colunas_carrinho_visitante = {
             coluna['name']
@@ -342,5 +361,24 @@ def create_app():
                     ))
             except Exception:
                 app.logger.exception('Nao foi possivel criar o indice unico de referencias de produto.')
+
+    @app.after_request
+    def comprimir_json_api(resposta):
+        if not resposta.is_json or resposta.status_code in (204, 304):
+            return resposta
+        resposta.vary.add('Accept-Encoding')
+        if (
+            'Content-Encoding' in resposta.headers
+            or request.accept_encodings.quality('gzip') <= 0
+            or resposta.content_length is None
+            or resposta.content_length <= 1024
+        ):
+            return resposta
+
+        resposta.set_data(gzip.compress(resposta.get_data(), compresslevel=6, mtime=0))
+        resposta.headers['Content-Encoding'] = 'gzip'
+        resposta.headers.pop('Content-Length', None)
+        resposta.headers.pop('ETag', None)
+        return resposta
 
     return app
