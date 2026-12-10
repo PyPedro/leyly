@@ -853,6 +853,7 @@
                 <label class="order-search" for="buscar-pedido"><span aria-hidden="true">🔍</span><input id="buscar-pedido" type="search" placeholder="Número ou nome do cliente" oninput="filtrarPedidosPorNumero(this.value)" aria-label="Pesquisar pedido pelo número ou nome do cliente"></label>
                 <label class="order-select-all"><input id="selecionar-pedidos-visiveis" type="checkbox" onchange="alternarTodosPedidosVisiveis(this.checked)">Selecionar cards visíveis</label>
                 <span id="pedidos-selecionados-contagem" aria-live="polite" style="font-size: 12px; color: var(--text-muted);">0 selecionados</span>
+                <button class="btn-primary" type="button" onclick="abrirNovoPedido()">+ Emitir pedido</button>
                 <button id="concluir-pedidos-selecionados" class="btn-primary btn-complete-selected" onclick="concluirPedidosSelecionados()" disabled>✓ Concluir selecionados</button>
                 <button id="imprimir-pedidos-selecionados" class="btn-primary" style="background: var(--text-main);" onclick="gerarPdfPedidosSelecionados()" disabled>🖨️ Imprimir selecionados</button>
                 <button id="gerar-pdf-pedidos-selecionados" class="btn-primary" onclick="gerarPdfPedidosSelecionados()" disabled>Gerar PDF Selecionados</button>
@@ -1263,10 +1264,14 @@
     <div id="modalEditarPedido" class="modal-overlay" style="z-index: 1100;">
         <div class="modal-content" style="max-width: 560px; width: 95%;">
             <button type="button" class="modal-close" onclick="fecharEdicaoPedido()">✕</button>
-            <h3 style="margin: 0 0 18px;">Editar pedido #<span id="editar-pedido-id"></span></h3>
+            <h3 id="editar-pedido-titulo" style="margin: 0 0 18px;">Editar pedido #<span id="editar-pedido-id"></span></h3>
             <div class="form-group">
                 <label for="editar-pedido-nome-cliente">Nome no pedido</label>
                 <input id="editar-pedido-nome-cliente" class="form-control" maxlength="100" required>
+            </div>
+            <div id="novo-pedido-whatsapp-grupo" class="form-group" hidden>
+                <label for="editar-pedido-whatsapp">WhatsApp do cliente (opcional)</label>
+                <input id="editar-pedido-whatsapp" class="form-control" maxlength="20" inputmode="tel" placeholder="(81) 99999-9999">
             </div>
             <div class="form-group">
                 <label for="editar-pedido-observacao">Observação</label>
@@ -1280,10 +1285,19 @@
                 <label for="editar-pedido-frete">Forma de envio</label>
                 <input id="editar-pedido-frete" class="form-control" maxlength="100">
             </div>
+            <div id="novo-pedido-pagamento-grupo" class="form-group" hidden>
+                <label for="editar-pedido-status-pagamento">Condição / status do pagamento</label>
+                <select id="editar-pedido-status-pagamento" class="form-control">
+                    <option value="PENDENTE">Aguardando pagamento / Pix</option>
+                    <option value="PAGO">Pago</option>
+                    <option value="FORA_DO_SITE">Pago fora do site</option>
+                    <option value="CARTAO">Aguardando cartão pelo WhatsApp</option>
+                </select>
+            </div>
             <div>
                 <strong style="font-size: 13px;">Itens e quantidades</strong>
                 <p style="margin: 5px 0; font-size: 11px; color: var(--text-muted);">Aumentos reservam estoque; reduções e remoções devolvem ao estoque.</p>
-                <div class="form-group">
+                <div id="editar-pedido-importar-grupo" class="form-group">
                     <label for="editar-pedido-itens-colados">Colar lista de itens</label>
                     <textarea id="editar-pedido-itens-colados" class="form-control" rows="5" placeholder="- 1 × Produto · REF 490 · Azul marinho / M — preço histórico indisponível"></textarea>
                     <p style="margin: 5px 0; font-size: 11px; color: var(--text-muted);">Use uma linha por variação. Ao importar, os itens atuais serão substituídos, conferidos no catálogo e salvos com os preços atuais.</p>
@@ -1332,6 +1346,7 @@
         let modoModalDesconto = 'individual';
         let modalDescontoSalvando = false;
         let itensEdicaoPedido = [];
+        let modoPedidoModal = 'editar';
         let resultadosBuscaProdutosPedido = [];
         let temporizadorBuscaProdutosPedido = null;
         let requisicaoBuscaProdutosPedido = 0;
@@ -2689,7 +2704,7 @@
                 && !cartaoAguardandoDecisao;
             document.getElementById('detalhe-editar').hidden = ['ENVIADO', 'CONCLUIDO', 'ABANDONADO'].includes(p.status);
             document.getElementById('detalhe-cancelar').hidden = finalizado;
-            document.getElementById('detalhe-recuperar').hidden = p.status !== 'CANCELADO';
+            document.getElementById('detalhe-recuperar').hidden = !['CANCELADO', 'EXPIRADO'].includes(p.status);
             document.getElementById('detalhe-excluir').hidden = p.status !== 'CONCLUIDO';
             document.getElementById('detalhe-acoes-pagamento').hidden =
                 !['ABERTO', 'PAGAMENTO', 'PENDENTE'].includes(p.status) && !cartaoAguardandoDecisao;
@@ -2728,11 +2743,16 @@
             const id = Number(document.getElementById('modalPedidoDetalhes').dataset.pedidoId);
             const pedido = bancoDePedidos[id];
             if (!pedido || ['ENVIADO', 'CONCLUIDO', 'ABANDONADO'].includes(pedido.status)) return;
+            modoPedidoModal = 'editar';
+            document.getElementById('editar-pedido-titulo').innerHTML = 'Editar pedido #<span id="editar-pedido-id"></span>';
             document.getElementById('editar-pedido-id').textContent = pedido.id;
             document.getElementById('editar-pedido-nome-cliente').value = pedido.cliente || '';
             document.getElementById('editar-pedido-observacao').value = pedido.observacao || '';
             document.getElementById('editar-pedido-endereco').value = pedido.endereco || '';
             document.getElementById('editar-pedido-frete').value = pedido.frete_tipo || '';
+            document.getElementById('novo-pedido-whatsapp-grupo').hidden = true;
+            document.getElementById('novo-pedido-pagamento-grupo').hidden = true;
+            document.getElementById('editar-pedido-importar-grupo').hidden = false;
             document.getElementById('editar-pedido-itens-colados').value = '';
             document.getElementById('editar-pedido-aviso').textContent = pedido.status === 'CANCELADO'
                 ? 'Pedido cancelado: alterações nos itens não reservam nem alteram o estoque. Ao recuperar, o estoque será verificado novamente.'
@@ -2751,6 +2771,29 @@
             document.getElementById('editar-pedido-itens-feedback').textContent = '';
             atualizarVariantesItemEdicao();
             document.getElementById('modalPedidoDetalhes').style.display = 'none';
+            document.getElementById('modalEditarPedido').style.display = 'flex';
+        }
+
+        function abrirNovoPedido() {
+            modoPedidoModal = 'novo';
+            document.getElementById('editar-pedido-titulo').textContent = 'Emitir novo pedido';
+            document.getElementById('editar-pedido-nome-cliente').value = '';
+            document.getElementById('editar-pedido-whatsapp').value = '';
+            document.getElementById('editar-pedido-observacao').value = '';
+            document.getElementById('editar-pedido-endereco').value = '';
+            document.getElementById('editar-pedido-frete').value = 'Não selecionado';
+            document.getElementById('editar-pedido-status-pagamento').value = 'PENDENTE';
+            document.getElementById('novo-pedido-whatsapp-grupo').hidden = false;
+            document.getElementById('novo-pedido-pagamento-grupo').hidden = false;
+            document.getElementById('editar-pedido-importar-grupo').hidden = true;
+            document.getElementById('editar-pedido-aviso').textContent = 'O pedido será criado no fluxo operacional do painel. Itens são conferidos no catálogo e reservados no estoque.';
+            itensEdicaoPedido = [];
+            renderizarItensEdicaoPedido();
+            document.getElementById('editar-pedido-produto').value = '';
+            document.getElementById('editar-pedido-busca-produto').value = '';
+            document.getElementById('editar-pedido-resultados').hidden = true;
+            document.getElementById('editar-pedido-itens-feedback').textContent = '';
+            atualizarVariantesItemEdicao();
             document.getElementById('modalEditarPedido').style.display = 'flex';
         }
 
@@ -2901,6 +2944,10 @@
 
         function fecharEdicaoPedido() {
             document.getElementById('modalEditarPedido').style.display = 'none';
+            if (modoPedidoModal === 'novo') {
+                modoPedidoModal = 'editar';
+                return;
+            }
             const id = Number(document.getElementById('modalPedidoDetalhes').dataset.pedidoId);
             if (bancoDePedidos[id]) document.getElementById('modalPedidoDetalhes').style.display = 'flex';
         }
@@ -2939,16 +2986,24 @@
                 corpo.itens = itens;
             }
             try {
-                const resposta = await fetch('/api/admin/pedidos/editar', {
+                const criarPedido = modoPedidoModal === 'novo';
+                if (criarPedido) {
+                    corpo.whatsapp = document.getElementById('editar-pedido-whatsapp').value;
+                    corpo.status_pagamento = document.getElementById('editar-pedido-status-pagamento').value;
+                    delete corpo.id;
+                }
+                const resposta = await fetch(criarPedido ? '/api/admin/pedidos/criar' : '/api/admin/pedidos/editar', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(corpo),
                 });
                 const dados = await resposta.json();
-                if (!resposta.ok || !dados.sucesso) throw new Error(dados.mensagem || 'Não foi possível editar o pedido.');
+                if (!resposta.ok || !dados.sucesso) throw new Error(dados.mensagem || 'Não foi possível salvar o pedido.');
                 document.getElementById('modalEditarPedido').style.display = 'none';
                 carregarPainelUnificado();
-                alert(`Pedido atualizado. Novo total: R$ ${Number(dados.total_pedido ?? dados.total).toFixed(2).replace('.', ',')}.`);
+                alert(criarPedido
+                    ? `Pedido emitido. Total: R$ ${Number(dados.total_pedido ?? dados.total).toFixed(2).replace('.', ',')}.`
+                    : `Pedido atualizado. Novo total: R$ ${Number(dados.total_pedido ?? dados.total).toFixed(2).replace('.', ',')}.`);
             } catch (erro) {
                 alert(erro.message || 'Erro de comunicação ao editar o pedido.');
             }
@@ -2977,16 +3032,16 @@
         async function recuperarPedido() {
             const id = Number(document.getElementById('modalPedidoDetalhes').dataset.pedidoId);
             const pedido = bancoDePedidos[id];
-            if (!pedido || pedido.status !== 'CANCELADO' || !confirm('Recuperar este pedido como pago e deduzir novamente os itens do estoque?')) return;
+            if (!pedido || !['CANCELADO', 'EXPIRADO'].includes(pedido.status) || !confirm('Recuperar este pedido para aguardar pagamento e reservar novamente os itens disponíveis?')) return;
             try {
                 const resposta = await fetch(`/admin/pedido/${id}/recuperar`, { method: 'POST' });
                 const dados = await resposta.json();
-                if (dados.error === 'estoque_insuficiente') {
-                    mostrarModalErroEstoque(dados);
-                    return;
-                }
                 if (!resposta.ok || !dados.success) throw new Error(dados.mensagem || 'Não foi possível recuperar o pedido.');
-                window.location.reload();
+                document.getElementById('modalPedidoDetalhes').style.display = 'none';
+                carregarPainelUnificado();
+                alert((dados.warnings || []).length
+                    ? `Pedido recuperado com avisos: ${(dados.warnings || []).join(' ')}`
+                    : 'Pedido recuperado e colocado em aguardando pagamento.');
             } catch (erro) {
                 alert(erro.message || 'Erro de comunicação ao recuperar o pedido.');
             }

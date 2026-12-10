@@ -2796,6 +2796,201 @@ def itens_colados_para_edicao(texto):
     return itens
 
 
+def _itens_para_pedido_admin(itens_recebidos):
+    if not isinstance(itens_recebidos, list) or not itens_recebidos:
+        raise ValueError('Informe ao menos um item para emitir o pedido.')
+
+    reservas = {}
+    for item in itens_recebidos:
+        if not isinstance(item, dict):
+            raise ValueError('Há um item inválido na lista do pedido.')
+        try:
+            produto_id = int(item.get('id'))
+            quantidade = int(item.get('quantidade') or 0)
+        except (TypeError, ValueError) as erro:
+            raise ValueError('Informe produtos e quantidades válidas.') from erro
+        if produto_id <= 0 or quantidade <= 0:
+            raise ValueError('Informe produtos e quantidades válidas.')
+
+        produto = db.session.get(Produto, produto_id)
+        if not produto:
+            raise ValueError(f"O produto '{item.get('nome', 'selecionado')}' não está mais cadastrado.")
+        if not produto.ativo:
+            raise ValueError(f"O produto '{produto.nome}' está inativo.")
+
+        cor = str(item.get('cor') or '').strip()
+        tamanho_nome = str(item.get('tamanho') or '').strip()
+        variante = next((
+            variante for variante in variantes_do_produto(produto)
+            if chave_cor(variante.get('cor')) == chave_cor(cor)
+        ), None)
+        tamanho = next((
+            tamanho for tamanho in (variante or {}).get('tamanhos', [])
+            if str(tamanho.get('nome') or '').strip().casefold() == tamanho_nome.casefold()
+        ), None)
+        if not tamanho:
+            raise ValueError(
+                f"A variação {produto.nome} ({cor or 'Cor não definida'}, "
+                f"{tamanho_nome or 'tamanho não definido'}) não está disponível."
+            )
+        preco_unitario = float(tamanho.get('preco') or produto.preco or 0)
+        if preco_unitario <= 0:
+            raise ValueError(f"O produto '{produto.nome}' está sem preço.")
+
+        chave = (produto.id, chave_cor(cor), tamanho_nome.casefold())
+        reserva = reservas.setdefault(chave, {
+            'produto': produto,
+            'cor': variante.get('cor'),
+            'tamanho': str(tamanho.get('nome') or tamanho_nome),
+            'quantidade': 0,
+            'preco': preco_unitario,
+        })
+        reserva['quantidade'] += quantidade
+
+    itens_normalizados = []
+    for reserva in reservas.values():
+        produto = reserva['produto']
+        variante = next((
+            variante for variante in variantes_do_produto(produto)
+            if chave_cor(variante.get('cor')) == chave_cor(reserva['cor'])
+        ), None)
+        tamanho = next((
+            tamanho for tamanho in (variante or {}).get('tamanhos', [])
+            if str(tamanho.get('nome') or '').casefold() == str(reserva['tamanho']).casefold()
+        ), None)
+        estoque_disponivel = int((tamanho or {}).get('estoque') or 0)
+        if reserva['quantidade'] > estoque_disponivel:
+            raise ValueError(
+                f"Estoque insuficiente para {produto.nome} "
+                f"({reserva['cor'] or 'Cor não definida'}, {reserva['tamanho']}). "
+                f"Disponível: {estoque_disponivel}."
+            )
+        itens_normalizados.append({
+            'id': produto.id,
+            'nome': produto.nome,
+            'codigo': produto.codigo or '-',
+            'referencia': produto.codigo or '-',
+            'cor': reserva['cor'],
+            'tamanho': reserva['tamanho'],
+            **precos_para_venda(produto, reserva['preco']),
+            'imagem': produto.imagem_url,
+            'quantidade': reserva['quantidade'],
+        })
+
+    return itens_normalizados, reservas
+
+
+@main_bp.route('/api/admin/pedidos/criar', methods=['POST'])
+@role_required('admin', 'vendedora')
+def api_admin_criar_pedido():
+    if not session.get('admin_logado'):
+        return jsonify({"sucesso": False, "mensagem": "Não autorizado."}), 403
+    dados = request.get_json(silent=True) or {}
+    nome_cliente = re.sub(r'\s+', ' ', str(dados.get('nome_cliente') or '').strip())
+    whatsapp = re.sub(r'\D', '', str(dados.get('whatsapp') or ''))
+    endereco = str(dados.get('endereco') or '').strip()
+    observacao = str(dados.get('observacao') or '').strip()
+    frete_tipo = normalizar_tipo_frete(dados.get('frete_tipo'), 'Não selecionado')
+    status_pagamento = str(dados.get('status_pagamento') or 'PENDENTE').strip().upper()
+
+    if not nome_cliente or len(nome_cliente) > 100:
+        return jsonify({"sucesso": False, "mensagem": "Informe o nome do cliente com até 100 caracteres."}), 400
+    if whatsapp and (len(whatsapp) < 10 or len(whatsapp) > 15):
+        return jsonify({"sucesso": False, "mensagem": "Informe um WhatsApp válido ou deixe o campo vazio."}), 400
+    if len(endereco) > 255:
+        return jsonify({"sucesso": False, "mensagem": "O endereço deve ter no máximo 255 caracteres."}), 400
+    if len(observacao) > 2000:
+        return jsonify({"sucesso": False, "mensagem": "A observação deve ter no máximo 2000 caracteres."}), 400
+    if status_pagamento not in {'PENDENTE', 'PAGO', 'FORA_DO_SITE', 'CARTAO'}:
+        return jsonify({"sucesso": False, "mensagem": "Selecione uma condição de pagamento válida."}), 400
+
+    try:
+        itens, reservas = _itens_para_pedido_admin(dados.get('itens'))
+    except ValueError as erro:
+        return jsonify({"sucesso": False, "mensagem": str(erro)}), 400
+
+    usuario = next((
+        usuario for usuario in Usuario.query.all()
+        if whatsapp and re.sub(r'\D', '', usuario.whatsapp or '') == whatsapp
+    ), None)
+    if not usuario:
+        usuario = Usuario(
+            nome=nome_cliente,
+            email=f'pedido-admin+{secrets.token_hex(12)}@clientes.leyly.local',
+            senha=generate_password_hash(secrets.token_urlsafe(32), method='pbkdf2:sha256'),
+            whatsapp=whatsapp or None,
+        )
+        db.session.add(usuario)
+        db.session.flush()
+
+    status = 'PAGO' if status_pagamento in {'PAGO', 'FORA_DO_SITE'} else 'PAGAMENTO'
+    forma_pagamento = {
+        'PENDENTE': 'MERCADO_PAGO',
+        'PAGO': 'MERCADO_PAGO',
+        'FORA_DO_SITE': 'FORA_DO_SITE',
+        'CARTAO': 'CARTAO_WHATSAPP',
+    }[status_pagamento]
+    pedido = Pedido(
+        usuario_id=usuario.id,
+        nome_cliente=nome_cliente,
+        status=status,
+        forma_pagamento=forma_pagamento,
+        frete_tipo=frete_tipo,
+        frete_estimado=taxa_excursao_centavos(frete_tipo) / 100,
+        endereco=endereco or None,
+        observacao=observacao or None,
+        itens=json.dumps(itens, ensure_ascii=False),
+        criado_em=datetime.utcnow(),
+        data_atualizacao=datetime.utcnow(),
+        ultima_atividade_cliente_em=datetime.utcnow(),
+    )
+    db.session.add(pedido)
+    db.session.flush()
+
+    try:
+        for reserva in reservas.values():
+            if atualizar_estoque_variante(
+                reserva['produto'],
+                reserva['cor'],
+                reserva['tamanho'],
+                -reserva['quantidade'],
+                origem='PEDIDO',
+                motivo='Pedido emitido pelo administrador',
+                pedido_id=pedido.id,
+                usuario_id=usuario.id,
+            ) is None:
+                raise ValueError(
+                    f"Não foi possível reservar {reserva['produto'].nome} "
+                    f"({reserva['cor'] or 'Cor não definida'}, {reserva['tamanho']})."
+                )
+
+        subtotal, total_pedido = recalcular_total_pedido(pedido)
+        if status == 'PAGO':
+            if subtotal < VALOR_MINIMO_ATACADO and not usuario.pedido_sem_minimo:
+                raise ValueError(
+                    f"O pedido pago não pode ficar abaixo do mínimo de R$ "
+                    f"{VALOR_MINIMO_ATACADO:,.2f}."
+                )
+            pedido.data_pagamento = datetime.utcnow()
+            garantir_numero_separacao(pedido)
+        db.session.commit()
+    except (TypeError, ValueError) as erro:
+        db.session.rollback()
+        return jsonify({"sucesso": False, "mensagem": str(erro)}), 409
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Falha ao emitir pedido pelo administrador.')
+        return jsonify({"sucesso": False, "mensagem": "Não foi possível emitir o pedido."}), 500
+
+    return jsonify({
+        "sucesso": True,
+        "pedido_id": pedido.id,
+        "status": pedido.status,
+        "total": subtotal,
+        "total_pedido": total_pedido,
+    }), 201
+
+
 @main_bp.route('/api/admin/pedidos/editar', methods=['POST'])
 @role_required('admin', 'vendedora')
 def api_admin_editar_pedido():
@@ -3138,8 +3333,16 @@ def admin_recuperar_pedido_pago(id):
     pedido = Pedido.query.filter_by(id=id).with_for_update().first()
     if not pedido:
         return jsonify({"success": False, "mensagem": "Pedido não encontrado."}), 404
-    if pedido.status != 'CANCELADO':
-        return jsonify({"success": False, "mensagem": "Somente pedidos cancelados podem ser recuperados."}), 409
+    if pedido.status not in {'CANCELADO', 'EXPIRADO'}:
+        return jsonify({
+            "success": False,
+            "mensagem": "Somente pedidos cancelados ou expirados podem ser recuperados.",
+        }), 409
+    if pedido.status in STATUS_PEDIDOS_PAGOS or pedido.data_pagamento or pedido.numero_separacao:
+        return jsonify({
+            "success": False,
+            "mensagem": "Este pedido já possui pagamento confirmado e não pode ser recuperado.",
+        }), 409
 
     try:
         itens = json.loads(pedido.itens or '[]')
@@ -3147,21 +3350,32 @@ def admin_recuperar_pedido_pago(id):
             raise ValueError("Os itens deste pedido estão inválidos ou vazios.")
 
         saidas_por_variacao = {}
+        itens_disponiveis = []
+        itens_indisponiveis = []
         for item in itens:
             if not isinstance(item, dict):
-                raise ValueError("Os itens deste pedido estão inválidos.")
+                itens_indisponiveis.append("Há um item inválido no pedido.")
+                continue
             try:
                 produto_id = int(item.get('id'))
                 quantidade = int(item.get('quantidade') or 0)
             except (TypeError, ValueError) as erro:
-                raise ValueError("O produto ou a quantidade de um item do pedido é inválido.") from erro
+                itens_indisponiveis.append("Há um produto ou quantidade inválida no pedido.")
+                continue
             tamanho = str(item.get('tamanho') or '').strip()
             if produto_id <= 0 or quantidade <= 0 or not tamanho:
-                raise ValueError("O produto, a quantidade ou o tamanho de um item do pedido é inválido.")
+                itens_indisponiveis.append("Há um produto, quantidade ou tamanho inválido no pedido.")
+                continue
 
             produto = db.session.get(Produto, produto_id)
             if not produto:
-                raise ValueError(f"O produto {item.get('nome', '')} não está mais cadastrado.")
+                itens_indisponiveis.append(
+                    f"O produto {item.get('nome', 'selecionado')} não está mais cadastrado."
+                )
+                continue
+            if not produto.ativo:
+                itens_indisponiveis.append(f"O produto '{produto.nome}' está inativo.")
+                continue
 
             cor = item.get('cor')
             chave = (produto_id, chave_cor(cor), tamanho.casefold())
@@ -3177,10 +3391,11 @@ def admin_recuperar_pedido_pago(id):
                     None,
                 )
                 if not tamanho_configurado:
-                    raise ValueError(
+                    itens_indisponiveis.append(
                         f"A variação de {produto.nome} ({cor or 'Cor não definida'}, {tamanho}) "
                         "não está mais disponível."
                     )
+                    continue
                 saidas_por_variacao[chave] = {
                     'produto': produto,
                     'cor': cor,
@@ -3189,20 +3404,33 @@ def admin_recuperar_pedido_pago(id):
                     'estoque': int(tamanho_configurado.get('estoque') or 0),
                 }
             saidas_por_variacao[chave]['quantidade'] += quantidade
+            itens_disponiveis.append(item)
 
-        for saida in saidas_por_variacao.values():
+        for chave, saida in list(saidas_por_variacao.items()):
             if saida['quantidade'] > saida['estoque']:
-                db.session.rollback()
-                return jsonify({
-                    "success": False,
-                    "error": "estoque_insuficiente",
-                    "message": (
-                        f"Estoque insuficiente para {saida['produto'].nome} "
-                        f"({saida['cor'] or 'Cor não definida'}, {saida['tamanho']}). "
-                        f"Disponível: {saida['estoque']}."
-                    ),
-                    "pedido_id": pedido.id,
-                }), 400
+                itens_indisponiveis.append(
+                    f"Estoque insuficiente para {saida['produto'].nome} "
+                    f"({saida['cor'] or 'Cor não definida'}, {saida['tamanho']}). "
+                    f"Disponível: {saida['estoque']}."
+                )
+                saidas_por_variacao.pop(chave)
+                itens_disponiveis = [
+                    item for item in itens_disponiveis
+                    if not (
+                        int(item.get('id')) == chave[0]
+                        and chave_cor(item.get('cor')) == chave[1]
+                        and str(item.get('tamanho') or '').strip().casefold() == chave[2]
+                    )
+                ]
+
+        if not saidas_por_variacao:
+            db.session.rollback()
+            return jsonify({
+                "success": False,
+                "error": "estoque_insuficiente",
+                "message": "Nenhum item pode ser recuperado. " + " ".join(itens_indisponiveis),
+                "pedido_id": pedido.id,
+            }), 409
 
         for saida in saidas_por_variacao.values():
             if atualizar_estoque_variante(
@@ -3220,10 +3448,19 @@ def admin_recuperar_pedido_pago(id):
                     f"({saida['cor'] or 'Cor não definida'}, {saida['tamanho']})."
                 )
 
-        pedido.status = 'PAGO'
-        pedido.data_pagamento = datetime.utcnow()
-        pedido.data_atualizacao = pedido.data_pagamento
-        garantir_numero_separacao(pedido)
+        pedido.itens = json.dumps(itens_disponiveis, ensure_ascii=False)
+        pedido.status = 'PAGAMENTO'
+        pedido.payment_id = None
+        pedido.pix_ativo = False
+        pedido.pix_expira_em = None
+        pedido.pix_expirado_em = None
+        pedido.data_pagamento = None
+        pedido.numero_separacao = None
+        pedido.criado_em = datetime.utcnow()
+        pedido.ultima_atividade_cliente_em = datetime.utcnow()
+        pedido.data_atualizacao = pedido.ultima_atividade_cliente_em
+        pedido.frete_estimado = taxa_excursao_centavos(pedido.frete_tipo) / 100
+        recalcular_total_pedido(pedido)
         db.session.commit()
     except (TypeError, ValueError, json.JSONDecodeError) as erro:
         db.session.rollback()
@@ -3233,7 +3470,11 @@ def admin_recuperar_pedido_pago(id):
         current_app.logger.exception('Falha ao recuperar o pedido cancelado %s.', pedido.id)
         return jsonify({"success": False, "mensagem": "Não foi possível recuperar o pedido."}), 500
 
-    return jsonify({"success": True})
+    return jsonify({
+        "success": True,
+        "warnings": itens_indisponiveis,
+        "itens_recuperados": len(saidas_por_variacao),
+    })
 
 
 @main_bp.route('/admin/recuperar-1382', methods=['GET', 'POST'])

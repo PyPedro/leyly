@@ -2608,7 +2608,7 @@ def test_admin_rejeita_adicao_sem_estoque_sem_alterar_pedido_ou_estoque():
         assert [tamanho['estoque'] for tamanho in tamanhos] == [6, 3]
 
 
-def test_admin_recupera_pedido_cancelado_com_estoque_e_marca_pago():
+def test_admin_recupera_pedido_cancelado_com_estoque_e_coloca_em_pagamento():
     app, _, _ = _criar_app_e_usuario()
     with app.app_context():
         pedido = Pedido.query.one()
@@ -2624,7 +2624,11 @@ def test_admin_recupera_pedido_cancelado_com_estoque_e_marca_pago():
         resposta = client.post(f'/admin/pedido/{pedido_id}/recuperar')
 
     assert resposta.status_code == 200
-    assert resposta.get_json() == {'success': True}
+    assert resposta.get_json() == {
+        'success': True,
+        'warnings': [],
+        'itens_recuperados': 1,
+    }
     with app.app_context():
         pedido = db.session.get(Pedido, pedido_id)
         produto = db.session.get(Produto, produto_id)
@@ -2634,8 +2638,8 @@ def test_admin_recupera_pedido_cancelado_com_estoque_e_marca_pago():
             origem='AJUSTE_ADMIN',
             motivo='Recuperação de pedido pago após cancelamento',
         ).one()
-        assert pedido.status == 'PAGO'
-        assert pedido.data_pagamento is not None
+        assert pedido.status == 'PAGAMENTO'
+        assert pedido.data_pagamento is None
         assert tamanho['estoque'] == 6
         assert movimento.tipo == 'SAIDA'
         assert movimento.qtde_alterada == -4
@@ -2671,11 +2675,14 @@ def test_admin_nao_recupera_pedido_cancelado_sem_estoque_suficiente():
             sessao['admin_logado'] = True
         resposta = client.post(f'/admin/pedido/{pedido_id}/recuperar')
 
-    assert resposta.status_code == 400
+    assert resposta.status_code == 409
     assert resposta.get_json() == {
         'success': False,
         'error': 'estoque_insuficiente',
-        'message': 'Estoque insuficiente para Produto teste (Preto, P). Disponível: 2.',
+        'message': (
+            'Nenhum item pode ser recuperado. Estoque insuficiente para Produto teste '
+            '(Preto, P). Disponível: 2.'
+        ),
         'pedido_id': pedido_id,
     }
     with app.app_context():
@@ -2684,6 +2691,129 @@ def test_admin_nao_recupera_pedido_cancelado_sem_estoque_suficiente():
         assert pedido.status == 'CANCELADO'
         assert json.loads(produto.variantes)[0]['tamanhos'][0]['estoque'] == 2
         assert EstoqueMovimento.query.filter_by(pedido_id=pedido_id).count() == 0
+
+
+def test_admin_recupera_itens_disponiveis_de_pedido_cancelado():
+    app, _, _ = _criar_app_e_usuario()
+    with app.app_context():
+        pedido = Pedido.query.one()
+        pedido.status = 'CANCELADO'
+        pedido.itens = json.dumps([
+            {'id': 1, 'nome': 'Produto teste', 'cor': 'Preto', 'tamanho': 'P', 'preco': 100, 'quantidade': 4},
+            {'id': 1, 'nome': 'Produto teste', 'cor': 'Preto', 'tamanho': 'M', 'preco': 100, 'quantidade': 2},
+        ])
+        pedido_id = pedido.id
+        produto = Produto.query.one()
+        produto.variantes = json.dumps([{
+            'cor': 'Preto',
+            'tamanhos': [
+                {'nome': 'P', 'estoque': 10, 'preco': 100},
+                {'nome': 'M', 'estoque': 1, 'preco': 100},
+            ],
+        }])
+        produto_id = produto.id
+        db.session.commit()
+
+    with app.test_client() as client:
+        with client.session_transaction() as sessao:
+            sessao['admin_logado'] = True
+        resposta = client.post(f'/admin/pedido/{pedido_id}/recuperar')
+
+    assert resposta.status_code == 200
+    dados = resposta.get_json()
+    assert dados['success'] is True
+    assert dados['itens_recuperados'] == 1
+    assert 'Estoque insuficiente' in dados['warnings'][0]
+    with app.app_context():
+        pedido = db.session.get(Pedido, pedido_id)
+        produto = db.session.get(Produto, produto_id)
+        itens = json.loads(pedido.itens)
+        tamanhos = json.loads(produto.variantes)[0]['tamanhos']
+        assert pedido.status == 'PAGAMENTO'
+        assert [item['tamanho'] for item in itens] == ['P']
+        assert pedido.valor_total == 400
+        assert [tamanho['estoque'] for tamanho in tamanhos] == [6, 1]
+
+
+def test_admin_recupera_pedido_expirado_e_limpa_pix_inativo():
+    app, _, _ = _criar_app_e_usuario()
+    with app.app_context():
+        pedido = Pedido.query.one()
+        pedido.status = 'EXPIRADO'
+        pedido.forma_pagamento = 'MERCADO_PAGO'
+        pedido.payment_id = 'pix-antigo'
+        pedido.pix_ativo = False
+        pedido.pix_expira_em = datetime.utcnow()
+        pedido.pix_expirado_em = datetime.utcnow()
+        pedido_id = pedido.id
+        db.session.commit()
+
+    with app.test_client() as client:
+        with client.session_transaction() as sessao:
+            sessao['admin_logado'] = True
+        resposta = client.post(f'/admin/pedido/{pedido_id}/recuperar')
+
+    assert resposta.status_code == 200
+    with app.app_context():
+        pedido = db.session.get(Pedido, pedido_id)
+        assert pedido.status == 'PAGAMENTO'
+        assert pedido.payment_id is None
+        assert pedido.pix_ativo is False
+        assert pedido.pix_expira_em is None
+        assert pedido.pix_expirado_em is None
+
+
+def test_admin_emite_pedido_com_nome_cliente_total_excursao_e_estoque():
+    app, _, _ = _criar_app_e_usuario()
+    with app.app_context():
+        produto = Produto.query.one()
+        produto_id = produto.id
+
+    with app.test_client() as client:
+        with client.session_transaction() as sessao:
+            sessao['admin_logado'] = True
+        assert client.get('/api/admin/pedidos').status_code == 200
+        assert client.get('/api/admin/dashboard').status_code == 200
+        resposta = client.post('/api/admin/pedidos/criar', json={
+            'nome_cliente': 'Cliente Emitido',
+            'whatsapp': '(81) 98888-7777',
+            'endereco': 'Rua Nova, 10',
+            'observacao': 'Separar com cuidado',
+            'frete_tipo': 'Excursão',
+            'status_pagamento': 'PAGO',
+            'itens': [{
+                'id': produto_id,
+                'cor': 'Preto',
+                'tamanho': 'P',
+                'quantidade': 4,
+            }],
+        })
+
+    assert resposta.status_code == 201
+    dados = resposta.get_json()
+    assert dados['sucesso'] is True
+    assert dados['status'] == 'PAGO'
+    assert dados['total'] == 404
+    assert dados['total_pedido'] == 414
+    with app.test_client() as client:
+        with client.session_transaction() as sessao:
+            sessao['admin_logado'] = True
+        pedidos = client.get('/api/admin/pedidos').get_json()
+        dashboard = client.get('/api/admin/dashboard').get_json()
+    assert any(pedido['id'] == dados['pedido_id'] for pedido in pedidos)
+    assert dashboard['kpis']['faturamento'] == 414
+    with app.app_context():
+        pedido = db.session.get(Pedido, dados['pedido_id'])
+        produto = db.session.get(Produto, produto_id)
+        assert pedido.nome_cliente == 'Cliente Emitido'
+        assert pedido.usuario.whatsapp == '81988887777'
+        assert pedido.status == 'PAGO'
+        assert pedido.frete_tipo == 'Excursão'
+        assert pedido.frete_estimado == 10
+        assert pedido.valor_total == 404
+        assert pedido.data_pagamento is not None
+        assert pedido.numero_separacao == 1
+        assert json.loads(produto.variantes)[0]['tamanhos'][0]['estoque'] == 6
 
 
 def test_admin_edita_itens_de_pedido_cancelado_sem_alterar_estoque():

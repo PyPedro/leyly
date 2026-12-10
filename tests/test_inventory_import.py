@@ -136,6 +136,7 @@ def test_migracao_data_pagamento_preserva_data_dos_pedidos_pagos(tmp_path, monke
         db.session.commit()
         pedido_id = pedido.id
         data_atualizacao = pedido.data_atualizacao
+        db.session.execute(text('DROP INDEX ix_pedido_data_pagamento'))
         db.session.execute(text('ALTER TABLE pedido DROP COLUMN data_pagamento'))
         db.session.commit()
         db.session.remove()
