@@ -3683,10 +3683,13 @@
             }
         }
 
-        document.getElementById('stock-promotion-results').addEventListener('click', evento => {
-            const botao = evento.target.closest('[data-produto-id]');
-            if (botao && !botao.disabled) adicionarProdutoPromocao(Number(botao.dataset.produtoId), botao);
-        });
+        const resultadosPromocao = document.getElementById('stock-promotion-results');
+        if (resultadosPromocao) {
+            resultadosPromocao.addEventListener('click', evento => {
+                const botao = evento.target.closest('[data-produto-id]');
+                if (botao && !botao.disabled) adicionarProdutoPromocao(Number(botao.dataset.produtoId), botao);
+            });
+        }
 
         async function abrirHistoricoEstoque(botao) {
             const produtoId = Number(botao.dataset.produtoId);

@@ -60,6 +60,8 @@ def test_vendedora_e_redirecionada_para_expedicao_e_so_ve_pedidos(app):
         assert 'Dashboard</button>' not in html
         assert 'Estoque</button>' not in html
         assert 'id="modalNovoProduto"' not in html
+        assert 'id="stock-promotion-results"' not in html
+        assert "const resultadosPromocao = document.getElementById('stock-promotion-results');" in html
         assert 'id="modalPedidoDetalhes"' in html
         assert 'width: 10%; border-bottom: 2px solid var(--border);">Foto</th>' in html
         assert 'class="detail-product-image" crossorigin="anonymous"' in html
