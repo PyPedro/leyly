@@ -78,6 +78,45 @@ def test_vendedora_so_acessa_rotas_de_expedicao(app):
         assert client.post('/api/admin/produtos/atualizar', json={}).status_code == 403
 
 
+def test_vendedora_recebe_pedidos_de_clientes_sem_vinculo_com_a_vendedora(app):
+    with app.app_context():
+        usuario = Usuario(
+            nome='Cliente da loja',
+            email='cliente-loja@leyly.com',
+            senha='senha',
+            whatsapp='81999999999',
+        )
+        db.session.add(usuario)
+        db.session.flush()
+        pedido = Pedido(
+            usuario_id=usuario.id,
+            status='PAGO',
+            itens=json.dumps([{
+                'id': 999999,
+                'nome': 'Produto do pedido',
+                'quantidade': 1,
+                'preco': 400,
+                'tamanho': 'M',
+            }]),
+            valor_total=400,
+        )
+        db.session.add(pedido)
+        db.session.commit()
+        pedido_id = pedido.id
+
+    with app.test_client() as client:
+        _login(client, 'admin@leyly.com', 'senha-admin-123')
+        pedidos_admin = client.get('/api/admin/pedidos').get_json()
+
+        client.get('/admin/logout')
+        _login(client, 'vendedora@leyly.com', 'senha-vendedora-123')
+        pedidos_vendedora = client.get('/api/admin/pedidos').get_json()
+
+    assert [pedido['id'] for pedido in pedidos_admin] == [pedido_id]
+    assert [pedido['id'] for pedido in pedidos_vendedora] == [pedido_id]
+    assert pedidos_vendedora[0]['itens']
+
+
 def test_admin_pode_alterar_em_lote_apenas_produtos_com_estoque_zerado(app):
     with app.app_context():
         produto_variante_zerada = Produto(
