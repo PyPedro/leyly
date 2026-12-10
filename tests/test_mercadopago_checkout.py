@@ -83,7 +83,7 @@ def _criar_app_e_usuario(email='teste@leyly.com', senha='123456'):
                 }
             ]),
             valor_total=400.0,
-            frete_tipo='Excursão',
+            frete_tipo='Outro',
             endereco='Rua Teste, 123',
             data_atualizacao=datetime.utcnow(),
         )
@@ -207,7 +207,7 @@ def test_checkout_cria_pagamento_pix_mercado_pago_e_aguarda_confirmacao():
         assert dados['qr_code_base64'] == 'aW1hZ2Vt'
         payload_mp = criar_pagamento.call_args.args[0]
         assert payload_mp['external_reference'] == '1'
-        assert payload_mp['transaction_amount'] == 404.0
+        assert payload_mp['transaction_amount'] == 414.0
         assert payload_mp['payment_method_id'] == 'pix'
         assert payload_mp['description'] == 'Pedido Leyly #1'
         assert payload_mp['date_of_expiration']
@@ -224,11 +224,11 @@ def test_checkout_cria_pagamento_pix_mercado_pago_e_aguarda_confirmacao():
         with app.app_context():
             pedido = Pedido.query.get(1)
             assert pedido.status == 'PAGAMENTO'
-            assert pedido.frete_tipo == 'Correios'
+            assert pedido.frete_tipo == 'Excursão'
             assert pedido.valor_total == 404
-            assert pedido.frete_estimado == 0
+            assert pedido.frete_estimado == 10
             assert pedido.payment_id == '123'
-            assert pedido.valor_total_pix == 404
+            assert pedido.valor_total_pix == 414
             assert pedido.forma_pagamento == 'MERCADO_PAGO'
             itens_salvos = json.loads(pedido.itens)
             assert len(itens_salvos) == 1
@@ -238,7 +238,7 @@ def test_checkout_cria_pagamento_pix_mercado_pago_e_aguarda_confirmacao():
             sessao['admin_logado'] = True
         pedido_admin = client.get('/api/admin/pedidos').get_json()[0]
         assert pedido_admin['total'] == 404
-        assert pedido_admin['total_pedido'] == 404
+        assert pedido_admin['total_pedido'] == 414
         assert pedido_admin['forma_pagamento'] == 'MERCADO_PAGO'
 
 
@@ -345,7 +345,7 @@ def test_checkout_cartao_persiste_itens_e_total_sem_criar_pagamento_mercado_pago
     mensagem_whatsapp = unquote(dados['url_whatsapp'].split('text=', 1)[1])
     assert 'gostaria de finalizar o pedido Leyly #1 no cartão de crédito' in mensagem_whatsapp
     assert 'Produto teste' in mensagem_whatsapp
-    assert 'Total do pedido: R$ 404.00' in mensagem_whatsapp
+    assert 'Total do pedido: R$ 404,00' in mensagem_whatsapp
     assert 'aguardando pagamento com cartão' in mensagem_whatsapp
     mock_sdk.assert_not_called()
     with app.app_context():
@@ -629,7 +629,11 @@ def test_resumo_do_pedido_so_libera_compartilhamento_apos_confirmacao():
         assert 'min-height: auto !important;' in pagina_pendente.get_data(as_text=True)
         assert '.items li { display: block !important; break-inside: avoid; page-break-inside: avoid; }' in pagina_pendente.get_data(as_text=True)
         assert '.whatsapp-button, .whatsapp-note, .back-link { display: none !important; }' in pagina_pendente.get_data(as_text=True)
-        assert client.get(f'/api/pedidos/{pedido_id}/resumo').get_json() == {
+        resumo_pendente = client.get(f'/api/pedidos/{pedido_id}/resumo').get_json()
+        assert {
+            chave: resumo_pendente[chave]
+            for chave in ('sucesso', 'status', 'url_whatsapp')
+        } == {
             'sucesso': True,
             'status': 'PAGAMENTO',
             'url_whatsapp': None,
@@ -659,23 +663,26 @@ def test_resumo_do_pedido_so_libera_compartilhamento_apos_confirmacao():
             'subtotal': 400.0,
         }]
         assert resumo['resumo']['subtotal'] == 400
-        assert resumo['resumo']['frete'] == 0
-        assert resumo['resumo']['frete_incluido'] is False
+        assert resumo['resumo']['frete'] == 10
+        assert resumo['resumo']['frete_incluido'] is True
         assert resumo['resumo']['desconto'] == 0
-        assert resumo['resumo']['total'] == 400
+        assert resumo['resumo']['total'] == 410
         assert resumo['resumo']['forma_pagamento'] == 'Pix'
         assert resumo['resumo']['numero_whatsapp'] == '5581999475717'
         mensagem = unquote(resumo['url_whatsapp'])
         assert 'pagamento do meu pedido Leyly #1 foi confirmado' in mensagem
         assert 'Comprovante: pagamento aprovado pelo Mercado Pago.' in mensagem
-        assert '4x Produto teste (Ref: REF-TESTE) - Cor: Preto - Tam. P - R$ 100.00 cada (R$ 400.00)' in mensagem
+        assert '4x Produto teste (Ref: REF-TESTE) - Cor: Preto - Tam. P - R$ 100,00 cada (R$ 400,00)' in mensagem
+        assert 'Excursão: R$ 10,00' in mensagem
+        assert 'Total pago: R$ 410,00' in mensagem
         assert 'Status: Pagamento confirmado (Pix)' in mensagem
-        assert 'Frete: a combinar (pago à parte)' in mensagem
-        assert 'Total pago: R$ 400.00' in mensagem
+        assert 'Frete: a combinar (pago à parte)' not in mensagem
+        assert 'Total pago: R$ 400,00' not in mensagem
 
         pagina_pago = client.get(f'/pedido/{pedido_id}/retorno')
         assert pagina_pago.status_code == 200
         assert 'Pagamento confirmado! Obrigado pela compra!' in pagina_pago.get_data(as_text=True)
+        assert 'R$ 410,00' in pagina_pago.get_data(as_text=True)
         assert 'Enviar resumo do pedido no WhatsApp' in pagina_pago.get_data(as_text=True)
         assert f'href="{resumo["url_whatsapp"]}"' in pagina_pago.get_data(as_text=True)
 
@@ -708,7 +715,7 @@ def test_resumo_do_pedido_so_libera_compartilhamento_apos_confirmacao():
         assert 'Status: Pagamento confirmado (Cartão)' in resumo_cartao['resumo']['mensagem_whatsapp']
 
 
-def test_checkout_ignora_tipo_de_frete_enviado_pelo_cliente():
+def test_checkout_ignora_tipo_de_frete_invalido_e_preserva_opcao_do_pedido():
     app, nome, whatsapp = _criar_app_e_usuario()
     with app.test_client() as client:
         login = client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
@@ -724,7 +731,7 @@ def test_checkout_ignora_tipo_de_frete_enviado_pelo_cliente():
     with app.app_context():
         pedido = Pedido.query.one()
         assert pedido.status == 'ABANDONADO'
-        assert pedido.frete_tipo == 'Correios'
+        assert pedido.frete_tipo == 'Outro'
         assert pedido.frete_estimado == 0
 
 
@@ -1159,7 +1166,7 @@ def test_checkout_usa_carrinho_sincronizado_sem_adicionar_frete():
     assert sincronizacao.get_json()['sucesso'] is True, sincronizacao.get_json()
     assert checkout.get_json()['sucesso'] is True
     assert checkout.get_json()['qr_code'] == 'pix-copia-e-cola'
-    assert criar_pagamento.call_args.args[0]['transaction_amount'] == 404.0
+    assert criar_pagamento.call_args.args[0]['transaction_amount'] == 414.0
 
 
 def test_checkout_pix_finaliza_sem_informar_frete():
@@ -1178,9 +1185,95 @@ def test_checkout_pix_finaliza_sem_informar_frete():
     with app.app_context():
         pedido = Pedido.query.one()
         assert pedido.status == 'PAGAMENTO'
-        assert pedido.frete_tipo == 'Correios'
+        assert pedido.frete_tipo == 'Outro'
         assert pedido.frete_estimado == 0
         assert pedido.valor_total_pix == 404
+
+
+def test_taxa_excursao_e_consistente_no_pix_resumo_whatsapp_admin_e_pdf():
+    app, nome, whatsapp = _criar_app_e_usuario()
+    app.config['MERCADO_PAGO_ACCESS_TOKEN'] = 'TEST-TOKEN'
+    with app.app_context():
+        produto = Produto.query.one()
+        variantes = json.loads(produto.variantes)
+        variantes[0]['tamanhos'][0]['preco'] = 85.0
+        produto.variantes = json.dumps(variantes)
+        pedido = Pedido.query.one()
+        pedido.itens = json.dumps([{
+            'id': produto.id,
+            'nome': produto.nome,
+            'tamanho': 'P',
+            'cor': 'Preto',
+            'preco': 85.85,
+            'quantidade': 4,
+        }])
+        pedido.valor_total = 343.40
+        pedido.frete_tipo = 'Outro'
+        pedido.frete_estimado = 0
+        pedido_id = pedido.id
+        db.session.commit()
+
+    with app.test_client() as client:
+        login = client.post('/api/login', json={'nome': nome, 'whatsapp': whatsapp})
+        assert login.get_json()['sucesso'] is True
+
+        for tipo_frete, taxa_esperada in (
+            ('Excursão', 10),
+            ('Excursão', 10),
+            ('Retirada em Surubim', 0),
+            ('Excursão', 10),
+        ):
+            itens = client.get('/api/carrinho').get_json()['carrinho']
+            sincronizacao = client.post('/api/carrinho/sync', json={
+                'carrinho': itens,
+                'frete_tipo': tipo_frete,
+            })
+            assert sincronizacao.get_json()['sucesso'] is True
+            with app.app_context():
+                pedido = db.session.get(Pedido, pedido_id)
+                assert pedido.frete_tipo == tipo_frete
+                assert pedido.frete_estimado == taxa_esperada
+                assert pedido.valor_total == 343.40
+
+        with patch('app.routes.mercadopago.SDK') as mock_sdk:
+            criar_pagamento = _mock_criacao_pagamento_pix(mock_sdk)
+            checkout = client.post('/checkout-mercadopago', json={
+                'frete_tipo': 'Excursão',
+                'forma_pagamento': 'pix',
+            })
+        assert checkout.get_json()['sucesso'] is True
+        assert criar_pagamento.call_args.args[0]['transaction_amount'] == 353.40
+
+        with app.app_context():
+            pedido = db.session.get(Pedido, pedido_id)
+            assert pedido.valor_total == 343.40
+            assert pedido.frete_estimado == 10
+            assert pedido.valor_total_pix == 353.40
+            pedido.status = 'PAGO'
+            pedido.data_pagamento = datetime.utcnow()
+            db.session.commit()
+
+        resumo = client.get(f'/api/pedidos/{pedido_id}/resumo').get_json()['resumo']
+        assert resumo['subtotal'] == 343.40
+        assert resumo['frete'] == 10
+        assert resumo['tipo_frete'] == 'Excursão'
+        assert resumo['frete_incluido'] is True
+        assert resumo['total'] == 353.40
+        assert 'Excursão: R$ 10,00' in resumo['mensagem_whatsapp']
+        assert 'Total pago: R$ 353,40' in resumo['mensagem_whatsapp']
+
+        with client.session_transaction() as sessao:
+            sessao['admin_logado'] = True
+        pedido_admin = client.get('/api/admin/pedidos').get_json()[0]
+        assert pedido_admin['total'] == 343.40
+        assert pedido_admin['taxa_excursao'] == 10
+        assert pedido_admin['total_pedido'] == 353.40
+        impressao = client.get(f'/admin/pedidos/imprimir-lote?ids={pedido_id}')
+        html_impressao = impressao.get_data(as_text=True)
+        assert impressao.status_code == 200
+        assert 'Subtotal dos produtos:</strong> R$ 343,40' in html_impressao
+        assert '<strong>Excursão:</strong> R$ 10,00' in html_impressao
+        assert 'Total da compra: R$ 353,40' in html_impressao
 
 
 def test_compras_pausadas_bloqueiam_reserva_e_checkout():
@@ -1225,8 +1318,9 @@ def test_cliente_inclui_observacao_sem_cep_ou_selecao_de_frete():
         assert 'id="imageZoomDialog"' in pagina
         assert 'id="cepInput"' not in pagina
         assert 'Consultar CEP' not in pagina
-        assert 'name="opcaoFrete"' not in pagina
-        assert 'A combinar / Pago à parte' in pagina
+        assert 'id="checkoutShippingType"' in pagina
+        assert 'id="cepInput"' not in pagina
+        assert 'Frete/envio será combinado à parte, se necessário.' in pagina
 
         salvar_observacao = client.post('/api/carrinho/observacao', json={'observacao': observacao})
         assert salvar_observacao.get_json()['sucesso'] is True
@@ -1244,7 +1338,7 @@ def test_cliente_inclui_observacao_sem_cep_ou_selecao_de_frete():
     with app.app_context():
         pedido = Pedido.query.one()
         assert pedido.status == 'PAGAMENTO'
-        assert pedido.frete_tipo == 'Correios'
+        assert pedido.frete_tipo == 'Outro'
         assert pedido.observacao == observacao
         assert pedido.frete_estimado == 0
 

@@ -295,13 +295,13 @@ def test_historico_usuario_inclui_pedidos_de_todos_os_status(monkeypatch):
     assert historico.status_code == 200
     assert usuario_resposta['pedidos'] == 1
     assert usuario_resposta['total_pedidos'] == 4
-    assert usuario_resposta['valores_pedidos'] == [450, 450, 450]
+    assert usuario_resposta['valores_pedidos'] == [460, 460, 460]
     assert {pedido['status'] for pedido in pedidos} == {'PAGO', 'ABANDONADO', 'CANCELADO', 'PAGAMENTO'}
     pedidos_com_itens_salvos = [pedido for pedido in pedidos if pedido['status'] != 'ABANDONADO']
     assert all(len(pedido['itens']) == 2 for pedido in pedidos_com_itens_salvos)
     assert all(pedido['itens'][0]['preco_unitario'] == 200 for pedido in pedidos_com_itens_salvos)
     assert all(pedido['subtotal_itens'] == 450 for pedido in pedidos_com_itens_salvos)
-    assert all(pedido['frete'] == 15 and pedido['total_pedido'] == 450 for pedido in pedidos_com_itens_salvos)
+    assert all(pedido['frete'] == 10 and pedido['total_pedido'] == 460 for pedido in pedidos_com_itens_salvos)
     pedido_abandonado = next(pedido for pedido in pedidos if pedido['status'] == 'ABANDONADO')
     assert pedido_abandonado['itens_recuperados'] is True
     assert pedido_abandonado['itens'] == [{

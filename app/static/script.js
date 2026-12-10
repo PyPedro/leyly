@@ -1,7 +1,11 @@
 let carrinho = [];
 const CHAVE_CARRINHO_LOCAL = 'leyly_carrinho';
+const CHAVE_FRETE_LOCAL = 'leyly_frete_tipo';
 const CHAVE_RETOMADA_CHECKOUT = 'leyly_checkout_pendente';
 const CHAVE_CHECKOUT_IDEMPOTENCIA = 'leyly_checkout_idempotency_key';
+const TIPOS_FRETE = ['Excursão', 'Retirada em Surubim', 'Outro'];
+let freteTipoSelecionado = 'Outro';
+let freteTipoLocalDisponivel = false;
 let pedidoAtualId = null;
 let carrinhoLocalDisponivel = false;
 let produtoTemp = null;
@@ -38,6 +42,14 @@ const DDDS_BRASIL = new Set([
 let nomeClienteAtual = identificacaoClienteInicial.nome || '';
 let whatsappClienteAtual = String(identificacaoClienteInicial.whatsapp || '').replace(/\D/g, '');
 let itensPendentesIdentificacao = null;
+
+function normalizarFreteTipo(valor) {
+    return TIPOS_FRETE.includes(valor) ? valor : 'Outro';
+}
+
+function taxaFreteCentavos() {
+    return freteTipoSelecionado === 'Excursão' ? 1000 : 0;
+}
 
 function telefoneClienteValido(valor) {
     const digitos = String(valor || '').replace(/\D/g, '');
@@ -158,6 +170,11 @@ function salvarObservacaoPedido() {
 
 function carregarCarrinhoLocal() {
     try {
+        const freteSalvo = localStorage.getItem(CHAVE_FRETE_LOCAL);
+        if (freteSalvo) {
+            freteTipoSelecionado = normalizarFreteTipo(freteSalvo);
+            freteTipoLocalDisponivel = true;
+        }
         const carrinhoSalvo = localStorage.getItem(CHAVE_CARRINHO_LOCAL);
         if (carrinhoSalvo === null) return false;
 
@@ -180,6 +197,8 @@ function carregarCarrinhoLocal() {
 function salvarCarrinhoLocal() {
     try {
         localStorage.setItem(CHAVE_CARRINHO_LOCAL, JSON.stringify(carrinho));
+        localStorage.setItem(CHAVE_FRETE_LOCAL, freteTipoSelecionado);
+        freteTipoLocalDisponivel = true;
         carrinhoLocalDisponivel = true;
     } catch (erro) {
         console.error('Não foi possível salvar o carrinho no armazenamento local:', erro);
@@ -189,6 +208,9 @@ function salvarCarrinhoLocal() {
 function limparCarrinhoLocal() {
     try {
         localStorage.removeItem(CHAVE_CARRINHO_LOCAL);
+        localStorage.removeItem(CHAVE_FRETE_LOCAL);
+        freteTipoSelecionado = 'Outro';
+        freteTipoLocalDisponivel = false;
         carrinhoLocalDisponivel = false;
     } catch (erro) {
         console.error('Não foi possível limpar o carrinho do armazenamento local:', erro);
@@ -450,6 +472,7 @@ function resetarPedidoExpirado() {
 
     const campoObservacao = document.getElementById('observacaoPedido');
     if (campoObservacao) campoObservacao.value = '';
+    freteTipoSelecionado = 'Outro';
     atualizarResumoFrete();
     atualizarCarrinho(false);
     limparCarrinhoLocal();
@@ -873,6 +896,7 @@ async function confirmarIdentificacaoCliente(evento) {
             const endpoint = usuarioLogado ? '/api/carrinho/sync' : '/api/carrinho/visitante';
             const corpo = {
                 carrinho: carrinhoNovo,
+                frete_tipo: freteTipoSelecionado,
             };
             if (usuarioLogado) {
                 corpo.pedido_id = pedidoAtualId;
@@ -1146,11 +1170,11 @@ function atualizarCarrinho(sincronizarServidor = true) {
         if (cartSubtotal) cartSubtotal.innerText = `R$ ${subtotal.toFixed(2).replace('.', ',')}`;
         atualizarProgressoMinimoAtacado(subtotal);
 
-        if (cartDrawerTotal) cartDrawerTotal.innerText = `R$ ${subtotal.toFixed(2).replace('.', ',')}`;
         const cartDrawerTotalLabel = document.getElementById('cartDrawerTotalLabel');
         if (cartDrawerTotalLabel) cartDrawerTotalLabel.textContent = 'Total do pedido:';
     }
 
+    atualizarResumoFrete();
     atualizarEstadoBotaoCheckout();
 
     if (sincronizarServidor && carrinhoInicializado && !isSubmitting && !checkoutConcluido) {
@@ -1197,6 +1221,7 @@ function sincronizarCarrinhoServidor(atividadeCliente = true, duranteFinalizacao
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         carrinho,
+                        frete_tipo: freteTipoSelecionado,
                         pedido_id: pedidoAtualId,
                         observacao: observacaoPedido,
                         atividade_cliente: atividadeCliente,
@@ -1286,6 +1311,7 @@ function sincronizarCarrinhoVisitante(atividadeCliente = true) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     carrinho,
+                    frete_tipo: freteTipoSelecionado,
                     atividade_cliente: atividadeCliente,
                 }),
             });
@@ -1334,6 +1360,9 @@ async function restaurarCarrinhoSalvo(retomadaCheckout = null) {
         try {
             const resposta = await fetch('/api/carrinho/visitante');
             const dados = await resposta.json();
+            if (!freteTipoLocalDisponivel) {
+                freteTipoSelecionado = normalizarFreteTipo(dados.frete_tipo);
+            }
             if (dados.nome_cliente) nomeClienteAtual = dados.nome_cliente;
             if (dados.whatsapp) whatsappClienteAtual = String(dados.whatsapp).replace(/\D/g, '');
             if (resposta.ok && dados.sucesso && Array.isArray(dados.carrinho) && !temSnapshotLocal) {
@@ -1367,6 +1396,9 @@ async function restaurarCarrinhoSalvo(retomadaCheckout = null) {
 
         const itensLocais = carrinho;
         const itensSalvos = Array.isArray(dados.carrinho) ? dados.carrinho : [];
+        if (!freteTipoLocalDisponivel) {
+            freteTipoSelecionado = normalizarFreteTipo(dados.frete_tipo);
+        }
         pedidoAtualId = dados.pedido_id || null;
         const itensRestaurados = temSnapshotLocal
             ? itensLocais
@@ -1381,14 +1413,6 @@ async function restaurarCarrinhoSalvo(retomadaCheckout = null) {
         observacaoPedido = retomadaCheckout?.observacao ?? dados.observacao ?? '';
         const observacaoInput = document.getElementById('observacaoPedido');
         if (observacaoInput) observacaoInput.value = observacaoPedido;
-        const linhaFrete = document.getElementById('rowFrete');
-        const valorFrete = document.getElementById('cartFreteValue');
-        if (linhaFrete && valorFrete) {
-            linhaFrete.style.display = 'flex';
-            valorFrete.innerText = 'A combinar / Pago à parte';
-        }
-        const labelFrete = document.getElementById('cartFreteLabel');
-        if (labelFrete) labelFrete.textContent = 'Frete:';
         if (retomadaCheckout) {
             const opcaoPagamento = document.querySelector(`input[name="metodoPagamento"][value="${retomadaCheckout.forma_pagamento}"]`);
             if (opcaoPagamento) opcaoPagamento.checked = true;
@@ -1420,11 +1444,36 @@ function atualizarResumoFrete() {
     const rowFrete = document.getElementById('rowFrete');
     const cartFreteValue = document.getElementById('cartFreteValue');
     const labelFrete = document.getElementById('cartFreteLabel');
+    const seletorFrete = document.getElementById('checkoutShippingType');
+    const avisoFrete = document.getElementById('cartShippingNote');
+    const cartDrawerTotal = document.getElementById('cartDrawerTotal');
+    const subtotalCentavos = carrinho.reduce(
+        (total, item) => total + Math.round(Number(item.preco || 0) * 100) * Number(item.quantidade || 0),
+        0,
+    );
+    const taxaCentavos = carrinho.length ? taxaFreteCentavos() : 0;
+    const formatoMoeda = centavos => `R$ ${(centavos / 100).toFixed(2).replace('.', ',')}`;
+
+    if (seletorFrete) seletorFrete.value = freteTipoSelecionado;
     if (rowFrete && cartFreteValue) {
-        rowFrete.style.display = 'flex';
-        cartFreteValue.innerText = 'A combinar / Pago à parte';
+        rowFrete.style.display = carrinho.length ? 'flex' : 'none';
+        cartFreteValue.innerText = taxaCentavos ? formatoMoeda(taxaCentavos) : 'R$ 0,00';
     }
-    if (labelFrete) labelFrete.textContent = 'Frete:';
+    if (labelFrete) {
+        labelFrete.textContent = freteTipoSelecionado === 'Excursão'
+            ? 'Excursão:'
+            : 'Taxa fixa:';
+    }
+    if (avisoFrete) {
+        avisoFrete.textContent = freteTipoSelecionado === 'Excursão'
+            ? 'A taxa fixa de R$ 10,00 da excursão já está somada ao total.'
+            : freteTipoSelecionado === 'Retirada em Surubim'
+                ? 'Retirada em Surubim sem taxa fixa. Não é necessário informar CEP.'
+                : 'Sem taxa fixa. Frete/envio será combinado à parte, se necessário.';
+    }
+    if (cartDrawerTotal) {
+        cartDrawerTotal.textContent = formatoMoeda(subtotalCentavos + taxaCentavos);
+    }
 }
 
 function esvaziarCarrinhoPedido() {
@@ -1692,13 +1741,17 @@ function mostrarConfirmacaoPagamentoPix(resumo, urlWhatsapp) {
     definirTexto('pixConfirmationFreightLabel', tipoFrete === 'Correios'
         ? 'Frete dos Correios (pago à parte)'
         : tipoFrete === 'Excursão'
-            ? 'Frete por excursão (incluído)'
-            : 'Retirada em Surubim');
+            ? 'Excursão'
+            : tipoFrete === 'Retirada em Surubim'
+                ? 'Retirada em Surubim'
+                : 'Outro (frete a combinar)');
     definirTexto('pixConfirmationFreight', tipoFrete === 'Retirada em Surubim'
         ? 'Sem custo'
         : tipoFrete === 'Correios'
             ? 'A combinar'
-            : formatarValor(resumo.frete));
+            : tipoFrete === 'Excursão'
+                ? formatarValor(resumo.frete)
+                : 'A combinar / Pago à parte');
     if (freteLinha) freteLinha.hidden = false;
 
     const descontoLinha = document.getElementById('pixConfirmationDiscountRow');
@@ -1884,6 +1937,7 @@ async function finalizarPedido(event) {
             body: JSON.stringify({
                 forma_pagamento: metodoPagamento,
                 observacao: observacaoPedido,
+                frete_tipo: freteTipoSelecionado,
             }),
         });
         const data = await response.json();
@@ -2419,6 +2473,12 @@ const avisoPagamentoCartao = document.getElementById('avisoPagamentoCartao');
 const secaoPix = document.getElementById('pix-section');
 const radioPix = document.getElementById('radioPix');
 const radioCartao = document.getElementById('radioCartao');
+const seletorFrete = document.getElementById('checkoutShippingType');
+seletorFrete?.addEventListener('change', () => {
+    freteTipoSelecionado = normalizarFreteTipo(seletorFrete.value);
+    atualizarCarrinho();
+});
+
 function atualizarMetodoPagamentoSelecionado() {
     const cartaoSelecionado = radioCartao?.checked === true;
     if (avisoPagamentoCartao) {

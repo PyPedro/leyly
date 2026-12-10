@@ -80,7 +80,6 @@
                         {% for item in pedido.itens_para_pdf %}
                         {% set quantidade = item.get('quantidade', 0)|int %}
                         {% set preco = item.get('preco', 0)|float %}
-                        {% set subtotal.valor = subtotal.valor + preco * quantidade %}
                         {% set subtotal.quantidade = subtotal.quantidade + quantidade %}
                         <tr>
                             <td>{{ item.get('codigo') or item.get('referencia') or '-' }}</td>
@@ -101,8 +100,12 @@
                 </table>
                 <div class="totals text-xs">
                     <p><strong>Quantidade total de itens:</strong> {{ subtotal.quantidade }}</p>
-                    <p><strong>Subtotal dos produtos:</strong> R$ {{ '%.2f'|format(subtotal.valor)|replace('.', ',') }}</p>
-                    <p><strong>Frete estimado:</strong> R$ {{ '%.2f'|format(pedido.frete_estimado or 0)|replace('.', ',') }} ({{ 'incluído no total' if pedido.frete_tipo == 'Excursão' else 'não incluído no total' }})</p>
+                    <p><strong>Subtotal dos produtos:</strong> R$ {{ '%.2f'|format(pedido.subtotal_pedido)|replace('.', ',') }}</p>
+                    {% if pedido.frete_tipo == 'Excursão' %}
+                    <p><strong>Excursão:</strong> R$ {{ '%.2f'|format(pedido.taxa_excursao)|replace('.', ',') }}</p>
+                    {% else %}
+                    <p><strong>Frete estimado:</strong> R$ {{ '%.2f'|format(pedido.frete_estimado or 0)|replace('.', ',') }} (não incluído no total)</p>
+                    {% endif %}
                     <h2>Total da compra: R$ {{ '%.2f'|format(pedido.total_pedido or 0)|replace('.', ',') }}</h2>
                 </div>
             </article>

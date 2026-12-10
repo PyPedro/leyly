@@ -6,6 +6,13 @@ from sqlalchemy import Boolean
 import json
 
 
+TAXA_EXCURSAO = Decimal('10.00')
+
+
+def taxa_excursao_centavos(frete_tipo):
+    return int(TAXA_EXCURSAO * 100) if frete_tipo == 'Excursão' else 0
+
+
 def preco_com_acrescimo(preco):
     valor = Decimal(str(preco or 0)) * Decimal('1.01')
     return float(valor.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
@@ -55,7 +62,9 @@ def recalcular_total_pedido(pedido, itens=None):
             subtotal_centavos += preco_centavos * quantidade
 
         subtotal = Decimal(subtotal_centavos) / 100
-        total_centavos = subtotal_centavos
+        total_centavos = subtotal_centavos + taxa_excursao_centavos(
+            getattr(pedido, 'frete_tipo', None)
+        )
     except (InvalidOperation, TypeError, ValueError, OverflowError) as erro:
         raise ValueError('Não foi possível calcular os valores deste pedido.') from erro
 

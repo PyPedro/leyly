@@ -100,7 +100,7 @@
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
     <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet"></noscript>
     
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=50">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=51">
 </head>
 <body>
 
@@ -471,7 +471,13 @@
                 <button id="ativarNotificacoesCarrinho" class="btn-checkout" type="button" disabled style="margin: 0 0 12px; background: #475569;">Ativar lembretes da sacola</button>
                 <span id="statusNotificacoesCarrinho" role="status" aria-live="polite"></span>
                 {% endif %}
-                <small id="cartShippingNote" style="display: block; margin: 8px 0 12px; color: #777; font-size: 10px;">O frete será combinado e pago à parte. Não é necessário informar CEP para finalizar.</small>
+                <label class="shipping-method-label" for="checkoutShippingType">Forma de envio</label>
+                <select id="checkoutShippingType" class="shipping-method-select">
+                    <option value="Excursão">Excursão — taxa fixa de R$ 10,00</option>
+                    <option value="Retirada em Surubim">Retirada em Surubim</option>
+                    <option value="Outro" selected>Outro — frete a combinar, se necessário</option>
+                </select>
+                <small id="cartShippingNote" class="cart-shipping-note">Sem taxa fixa. Frete/envio será combinado à parte, se necessário.</small>
                 <label class="order-note-label" for="observacaoPedido">Observações do pedido</label>
                 <textarea id="observacaoPedido" maxlength="2000" rows="3" placeholder="Instruções ou detalhes para este pedido (opcional)"></textarea>
                 <span id="observacaoPedidoStatus" class="order-note-status" role="status" aria-live="polite"></span>
@@ -483,7 +489,7 @@
                     <span id="wholesaleMinimumRemaining">Faltam R$ 330,00 para atingir o mínimo.</span>
                 </div>{% endif %}
 
-                <div class="total-row" id="rowFrete"><strong id="cartFreteLabel">Frete:</strong> <span id="cartFreteValue">A combinar / Pago à parte</span></div>
+                <div class="total-row" id="rowFrete" style="display: none;"><strong id="cartFreteLabel">Taxa fixa:</strong> <span id="cartFreteValue">R$ 0,00</span></div>
                 <div class="total-row total-final"><strong id="cartDrawerTotalLabel">Total do pedido:</strong> <span id="cartDrawerTotal">R$ 0,00</span></div>
 
                 <fieldset class="payment-methods">
@@ -629,6 +635,6 @@
         const comprasAtivas = {{ 'true' if compras_ativas else 'false' }};
     </script>
     {% if config.get('ONESIGNAL_APP_ID') %}<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>{% endif %}
-    <script src="{{ url_for('static', filename='script.js') }}?v=57" defer></script>
+    <script src="{{ url_for('static', filename='script.js') }}?v=58" defer></script>
 </body>
 </html>

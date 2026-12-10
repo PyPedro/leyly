@@ -1021,6 +1021,34 @@ body {
     padding: 12px 20px 112px;
 }
 
+.shipping-method-label {
+    display: block;
+    margin: 4px 0 6px;
+    color: var(--text-main);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.shipping-method-select {
+    width: 100%;
+    min-height: 42px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background: #fff;
+    color: var(--text-main);
+    font: inherit;
+    font-size: 12px;
+}
+
+.cart-shipping-note {
+    display: block;
+    margin: 6px 0 12px;
+    color: var(--text-muted);
+    font-size: 10px;
+    line-height: 1.4;
+}
+
 .cart-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

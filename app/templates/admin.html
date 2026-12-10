@@ -1221,7 +1221,7 @@
             <div style="text-align: right; font-size: 20px; font-weight: 800; color: var(--text-main); margin-bottom: 30px; border-top: 1px solid var(--border); padding-top: 20px;">
                 TOTAL DO PEDIDO: <span id="detalhe_total" style="color: var(--brand-blue);"></span>
             </div>
-            <div style="text-align: right; margin: -20px 0 25px; font-size: 12px; color: var(--text-muted);">Produtos: <strong id="detalhe_subtotal"></strong> · Frete estimado: <strong id="detalhe_frete_estimado"></strong><span id="detalhe_frete_inclusao"></span></div>
+            <div style="text-align: right; margin: -20px 0 25px; font-size: 12px; color: var(--text-muted);">Subtotal dos produtos: <strong id="detalhe_subtotal"></strong> · <strong id="detalhe_frete_label">Frete estimado:</strong> <strong id="detalhe_frete_estimado"></strong><span id="detalhe_frete_inclusao"></span></div>
 
             <div class="no-print esconder-na-impressao order-action-groups">
                 <section id="detalhe-acoes-status" class="order-action-section" aria-label="Ações de status">
@@ -1900,6 +1900,9 @@
                 }
 
                 const totalPedido = Number(p.total_pedido ?? p.total);
+                const resumoFrete = p.frete_tipo === 'Excursão'
+                    ? `Excursão: R$ ${Number(p.taxa_excursao ?? p.frete_estimado).toFixed(2).replace('.', ',')}`
+                    : `Frete: R$ ${Number(p.frete_estimado || 0).toFixed(2).replace('.', ',')}`;
                 const referenciaPedido = p.referencia_visitante
                     ? `Pedido #${escaparHtml(p.referencia_visitante)} · `
                     : '';
@@ -1920,9 +1923,9 @@
                         ${p.forma_pagamento === 'FORA_DO_SITE' ? '<span class="tag-status external-payment">Pago fora do site</span>' : ''}
                         <div class="order-card-contact">WhatsApp: ${p.whatsapp_url ? `<a href="${escaparHtml(p.whatsapp_url)}" target="_blank" rel="noopener noreferrer">${escaparHtml(p.whatsapp || 'Abrir conversa')}</a>` : escaparHtml(p.whatsapp || 'Não informado')}</div>
                         <button type="button" class="order-card-manage" data-order-action="manage" data-pedido-id="${Number(p.id)}">Abrir gestão do pedido</button>
-                        <div class="order-card-expanded" hidden>${itensHtml}<div style="font-size: 11px; color: var(--text-muted);">Envio: ${escaparHtml(p.frete_tipo || 'Não selecionado')} · Frete estimado: R$ ${Number(p.frete_estimado || 0).toFixed(2).replace('.', ',')}</div>${p.observacao ? `<div style="margin-top: 6px; font-size: 11px;"><strong>Observação:</strong> ${escaparHtml(p.observacao)}</div>` : ''}</div>
+                        <div class="order-card-expanded" hidden>${itensHtml}<div style="font-size: 11px; color: var(--text-muted);">Envio: ${escaparHtml(p.frete_tipo || 'Não selecionado')} · ${resumoFrete}</div>${p.observacao ? `<div style="margin-top: 6px; font-size: 11px;"><strong>Observação:</strong> ${escaparHtml(p.observacao)}</div>` : ''}</div>
                         <div class="k-card-footer">
-                            <span>${p.itens.reduce((total, item) => total + item.quantidade, 0)} itens<br><small>Produtos: R$ ${Number(p.total || 0).toFixed(2).replace('.', ',')} · Frete: R$ ${Number(p.frete_estimado || 0).toFixed(2).replace('.', ',')}</small></span>
+                            <span>${p.itens.reduce((total, item) => total + item.quantidade, 0)} itens<br><small>Produtos: R$ ${Number(p.total || 0).toFixed(2).replace('.', ',')} · ${resumoFrete}</small></span>
                             <strong>Total R$ ${totalPedido.toFixed(2).replace('.', ',')}</strong>
                         </div>
                     </div>`;
@@ -2279,7 +2282,7 @@
             if (!telefone.startsWith('55')) telefone = '55' + telefone;
 
             const formatarReais = valor => `R$ ${Number(valor || 0).toFixed(2).replace('.', ',')}`;
-            const subtotal = pedido.itens.reduce((total, item) => total + Number(item.preco || 0) * Number(item.quantidade || 0), 0);
+            const subtotal = Number(pedido.total || 0);
             const itens = pedido.itens.map(item => `- ${item.nome} (Ref: ${item.referencia || item.codigo || '-'}) | ${item.cor || 'Cor não informada'} | Tam. ${item.tamanho} | ${item.quantidade} un. x ${formatarReais(item.preco)} = ${formatarReais(Number(item.preco || 0) * Number(item.quantidade || 0))}`);
             const mensagem = [
                 `Olá, ${pedido.cliente}! Seguem os detalhes do seu pedido Leyly #${pedido.id}:`,
@@ -2287,7 +2290,9 @@
                 ...itens,
                 '',
                 `Subtotal dos produtos: ${formatarReais(subtotal)}`,
-                `Frete estimado (${pedido.frete_tipo || 'não informado'}${pedido.frete_tipo === 'Excursão' ? ', incluído no total' : ', não incluído no total'}): ${formatarReais(pedido.frete_estimado)}`,
+                pedido.frete_tipo === 'Excursão'
+                    ? `Excursão: ${formatarReais(pedido.taxa_excursao ?? pedido.frete_estimado)}`
+                    : `Frete estimado (${pedido.frete_tipo || 'não informado'}, não incluído no total): ${formatarReais(pedido.frete_estimado)}`,
                 `Total da compra: ${formatarReais(pedido.total_pedido ?? pedido.total)}`,
                 `Endereço: ${pedido.endereco || 'Retirada / a combinar'}`,
                 pedido.observacao ? `Observação: ${pedido.observacao}` : '',
@@ -2311,7 +2316,7 @@
                 ? 'Os pedidos pagos serão movidos para Separados antes de abrir a impressão.'
                 : 'Nenhum pedido pago selecionado precisa mudar de etapa.';
             areaImpressao.innerHTML = `<div class="batch-print-actions no-print"><button type="button" class="btn-primary" onclick="imprimirEAtualizarSeparacao()">${textoAcaoImpressao}</button><button type="button" class="btn-primary btn-outline" onclick="fecharPreviaImpressao()">Voltar</button><p>${textoAjudaImpressao}</p></div>${pedidos.map(pedido => {
-                const subtotal = pedido.itens.reduce((total, item) => total + Number(item.preco || 0) * Number(item.quantidade || 0), 0);
+                const subtotal = Number(pedido.total || 0);
                 const quantidadeTotalItens = pedido.itens.reduce((total, item) => total + (Number(item.quantidade) || 0), 0);
                 const linhas = pedido.itens.map(item => {
                     const imagem = item.imagem_url
@@ -2320,8 +2325,10 @@
                     return `<tr><td>${imagem}</td><td>${escaparHtml(item.codigo || item.referencia || '-')}</td><td>${escaparHtml(item.nome)} · REF ${escaparHtml(item.referencia || item.codigo || '-')}</td><td>${escaparHtml(item.cor || 'Não informada')}</td><td>${escaparHtml(item.tamanho)}</td><td>${Number(item.quantidade) || 0}</td><td>${formatarReais(item.preco)}</td><td>${formatarReais(Number(item.preco || 0) * Number(item.quantidade || 0))}</td></tr>`;
                 }).join('');
                 const totalPedido = Number(pedido.total_pedido ?? pedido.total);
-                const freteDescricao = pedido.frete_tipo === 'Excursão' ? 'incluído no total' : 'não incluído no total';
-                return `<article class="print-order" data-pedido-id="${escaparHtml(pedido.id)}"><h1>${pedido.numero_separacao ? `PEDIDO PAGO #${escaparHtml(pedido.numero_separacao)}` : `PEDIDO NÃO PAGO · REGISTRO #${escaparHtml(pedido.id)}`}</h1><p>${pedido.numero_separacao ? `Registro original: #${escaparHtml(pedido.id)} | ` : ''}Data: ${escaparHtml(pedido.atualizado)} | Status: ${escaparHtml(pedido.status)}</p><p><strong>Cliente:</strong> ${escaparHtml(pedido.cliente)}<br><strong>WhatsApp:</strong> ${escaparHtml(pedido.whatsapp || 'Não informado')}<br><strong>Endereço:</strong> ${escaparHtml(pedido.endereco || 'Retirada / a combinar')}<br><strong>Envio:</strong> ${escaparHtml(pedido.frete_tipo || 'Não informado')}</p>${pedido.observacao ? `<p><strong>Observação:</strong> ${escaparHtml(pedido.observacao)}</p>` : ''}<table><thead><tr><th>Foto</th><th>Cód.</th><th>Produto</th><th>Cor</th><th>Tam.</th><th>Qtd.</th><th>Un.</th><th>Total</th></tr></thead><tbody>${linhas}</tbody></table><p><strong>Quantidade total de itens:</strong> ${quantidadeTotalItens}</p><p>Subtotal dos produtos: ${formatarReais(subtotal)} | Frete estimado (${freteDescricao}): ${formatarReais(pedido.frete_estimado)}</p><h2 style="text-align: right;">Total da compra: ${formatarReais(totalPedido)}</h2></article>`;
+                const freteDescricao = pedido.frete_tipo === 'Excursão'
+                    ? `Excursão: ${formatarReais(pedido.taxa_excursao ?? pedido.frete_estimado)}`
+                    : `Frete estimado (${pedido.frete_tipo || 'não informado'}, não incluído no total): ${formatarReais(pedido.frete_estimado)}`;
+                return `<article class="print-order" data-pedido-id="${escaparHtml(pedido.id)}"><h1>${pedido.numero_separacao ? `PEDIDO PAGO #${escaparHtml(pedido.numero_separacao)}` : `PEDIDO NÃO PAGO · REGISTRO #${escaparHtml(pedido.id)}`}</h1><p>${pedido.numero_separacao ? `Registro original: #${escaparHtml(pedido.id)} | ` : ''}Data: ${escaparHtml(pedido.atualizado)} | Status: ${escaparHtml(pedido.status)}</p><p><strong>Cliente:</strong> ${escaparHtml(pedido.cliente)}<br><strong>WhatsApp:</strong> ${escaparHtml(pedido.whatsapp || 'Não informado')}<br><strong>Endereço:</strong> ${escaparHtml(pedido.endereco || 'Retirada / a combinar')}<br><strong>Envio:</strong> ${escaparHtml(pedido.frete_tipo || 'Não informado')}</p>${pedido.observacao ? `<p><strong>Observação:</strong> ${escaparHtml(pedido.observacao)}</p>` : ''}<table><thead><tr><th>Foto</th><th>Cód.</th><th>Produto</th><th>Cor</th><th>Tam.</th><th>Qtd.</th><th>Un.</th><th>Total</th></tr></thead><tbody>${linhas}</tbody></table><p><strong>Quantidade total de itens:</strong> ${quantidadeTotalItens}</p><p>Subtotal dos produtos: ${formatarReais(subtotal)} | ${freteDescricao}</p><h2 style="text-align: right;">Total da compra: ${formatarReais(totalPedido)}</h2></article>`;
             }).join('')}`;
             areaImpressao.setAttribute('aria-hidden', 'false');
             document.body.classList.add('batch-print-active');
@@ -2711,8 +2718,9 @@
             document.getElementById('detalhe_itens').innerHTML = htmlItens;
             document.getElementById('detalhe_total').innerText = 'R$ ' + Number(p.total_pedido ?? p.total).toFixed(2).replace('.', ',');
             document.getElementById('detalhe_subtotal').innerText = 'R$ ' + Number(p.total || 0).toFixed(2).replace('.', ',');
-            document.getElementById('detalhe_frete_estimado').innerText = 'R$ ' + Number(p.frete_estimado || 0).toFixed(2).replace('.', ',');
-            document.getElementById('detalhe_frete_inclusao').innerText = p.frete_tipo === 'Excursão' ? ' (incluído no total)' : ' (não incluído no total)';
+            document.getElementById('detalhe_frete_label').innerText = p.frete_tipo === 'Excursão' ? 'Excursão:' : 'Frete estimado:';
+            document.getElementById('detalhe_frete_estimado').innerText = 'R$ ' + Number(p.frete_tipo === 'Excursão' ? (p.taxa_excursao ?? p.frete_estimado) : (p.frete_estimado || 0)).toFixed(2).replace('.', ',');
+            document.getElementById('detalhe_frete_inclusao').innerText = p.frete_tipo === 'Excursão' ? '' : ' (não incluído no total)';
             document.getElementById('modalPedidoDetalhes').style.display = 'flex';
         }
 

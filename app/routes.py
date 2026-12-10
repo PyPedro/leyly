@@ -1,7 +1,7 @@
 import os
 from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 from flask import Blueprint, abort, render_template, request, jsonify, redirect, url_for, session, current_app, flash, has_app_context, has_request_context
-from app.models import Produto, ProdutoImagem, Usuario, Pedido, CarrinhoVisitante, CheckoutIdempotencia, Admin, Visita, ImagemSite, ImportacaoEstoque, ConfiguracaoLoja, EstoqueMovimento, preco_com_acrescimo, preco_final_com_desconto, recalcular_total_pedido
+from app.models import Produto, ProdutoImagem, Usuario, Pedido, CarrinhoVisitante, CheckoutIdempotencia, Admin, Visita, ImagemSite, ImportacaoEstoque, ConfiguracaoLoja, EstoqueMovimento, preco_com_acrescimo, preco_final_com_desconto, recalcular_total_pedido, taxa_excursao_centavos
 from app import db
 from flask_login import login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -33,6 +33,12 @@ TEMPO_INATIVIDADE_CARRINHO_MINUTOS = 45
 CHAVE_SESSAO_CARRINHO_VISITANTE = 'carrinho_visitante_token'
 CHAVE_NOME_CARRINHO_VISITANTE = 'carrinho_visitante_nome'
 CHAVE_WHATSAPP_CARRINHO_VISITANTE = 'carrinho_visitante_whatsapp'
+TIPOS_FRETE_CHECKOUT = {
+    'excursão': 'Excursão',
+    'retirada em surubim': 'Retirada em Surubim',
+    'outro': 'Outro',
+    'correios': 'Correios',
+}
 DDDS_BRASIL = {
     '11', '12', '13', '14', '15', '16', '17', '18', '19',
     '21', '22', '24', '27', '28',
@@ -52,6 +58,7 @@ PAPEIS_ADMIN = {'admin', 'vendedora'}
 ROTAS_VENDEDORA = {
     'main.admin_dashboard',
     'main.api_admin_pedidos',
+    'main.api_admin_detalhe_pedido',
     'main.api_admin_carrinhos_abandonados',
     'main.api_admin_editar_pedido',
     'main.api_admin_buscar_produtos',
@@ -495,6 +502,20 @@ def link_whatsapp_cliente(numero):
     if len(telefone) not in (12, 13) or not telefone.startswith('55'):
         return None
     return f'https://wa.me/{telefone}'
+
+
+def normalizar_tipo_frete(valor, fallback='Correios'):
+    if not isinstance(valor, str):
+        return fallback
+    return TIPOS_FRETE_CHECKOUT.get(valor.strip().casefold(), fallback)
+
+
+def formatar_reais(valor):
+    valor_decimal = Decimal(str(valor or 0)).quantize(
+        Decimal('0.01'),
+        rounding=ROUND_HALF_UP,
+    )
+    return f'{valor_decimal:.2f}'.replace('.', ',')
 
 
 def chave_cor(cor):
@@ -1996,7 +2017,8 @@ def admin_imprimir_pedidos_em_lote():
     produtos_por_id = {produto.id: produto for produto in produtos}
     for pedido in pedidos:
         pedido.itens_para_pdf = itens_por_pedido[pedido.id]
-        _, pedido.total_pedido = recalcular_total_pedido(pedido)
+        pedido.subtotal_pedido, pedido.total_pedido = recalcular_total_pedido(pedido)
+        pedido.taxa_excursao = taxa_excursao_centavos(pedido.frete_tipo) / 100
         for item in pedido.itens_para_pdf:
             id_produto = item.get('id')
             produto = produtos_por_id.get(int(id_produto)) if str(id_produto).isdigit() else None
@@ -2196,6 +2218,10 @@ def api_admin_pedidos():
         subtotal, total_pedido = recalcular_total_pedido(p, itens_pedido)
         p.valor_total = subtotal
         totais_corrigidos = totais_corrigidos or valor_total_anterior != subtotal
+        taxa_excursao = taxa_excursao_centavos(p.frete_tipo) / 100
+        if taxa_excursao and p.frete_estimado != taxa_excursao:
+            p.frete_estimado = taxa_excursao
+            totais_corrigidos = True
         itens_enriquecidos = []
         for item in itens_pedido:
             id_produto = item.get('id')
@@ -2229,7 +2255,7 @@ def api_admin_pedidos():
             "payment_id": p.payment_id,
             "minutos_inativo": max(0, int((agora_atividade - ultima_atividade).total_seconds() // 60)),
             "total_pedido": total_pedido,
-            "frete_estimado": p.frete_estimado or 0, "itens": itens_enriquecidos, "aberto_em": utc_para_recife(p.criado_em).strftime('%d/%m/%Y %H:%M'), "atualizado": utc_para_recife(p.data_atualizacao).strftime('%d/%m %H:%M'), "no_periodo": data_dentro_periodo(data_referencia_pedido(p), inicio, fim_exclusivo)
+            "frete_estimado": p.frete_estimado or 0, "taxa_excursao": taxa_excursao, "itens": itens_enriquecidos, "aberto_em": utc_para_recife(p.criado_em).strftime('%d/%m/%Y %H:%M'), "atualizado": utc_para_recife(p.data_atualizacao).strftime('%d/%m %H:%M'), "no_periodo": data_dentro_periodo(data_referencia_pedido(p), inicio, fim_exclusivo)
         })
 
     carrinhos_visitantes = CarrinhoVisitante.query.filter_by(status='ABERTO').order_by(
@@ -3008,9 +3034,14 @@ def api_admin_editar_pedido():
                     pedido_id=pedido.id,
                 )
         pedido.itens = json.dumps(itens_novos, ensure_ascii=False)
+        frete_tipo_anterior = pedido.frete_tipo
         pedido.frete_estimado = max(0, float(pedido.frete_estimado or 0))
         pedido.endereco = endereco.strip() or None
         pedido.frete_tipo = frete_tipo.strip() or 'Não selecionado'
+        if taxa_excursao_centavos(pedido.frete_tipo):
+            pedido.frete_estimado = taxa_excursao_centavos(pedido.frete_tipo) / 100
+        elif frete_tipo_anterior == 'Excursão':
+            pedido.frete_estimado = 0
         pedido.nome_cliente = nome_cliente.strip()
         pedido.observacao = observacao.strip() or None
         _, total_pedido = recalcular_total_pedido(pedido)
@@ -4110,15 +4141,22 @@ def _carregar_dados_dashboard_admin():
         Pedido.status == 'ABANDONADO',
         *condicoes_periodo_abandono,
     )
+    valor_total_pedido = Pedido.valor_total + case(
+        (
+            Pedido.frete_tipo == 'Excursão',
+            taxa_excursao_centavos('Excursão') / 100,
+        ),
+        else_=0,
+    )
     estatisticas = db.session.query(
         db.func.coalesce(
-            db.func.sum(case((filtro_pagamentos, Pedido.valor_total), else_=0)),
+            db.func.sum(case((filtro_pagamentos, valor_total_pedido), else_=0)),
             0,
         ),
         db.func.sum(case((filtro_pagamentos, 1), else_=0)),
         db.func.sum(case((filtro_abandonos, 1), else_=0)),
         db.func.coalesce(
-            db.func.sum(case((filtro_abandonos, Pedido.valor_total), else_=0)),
+            db.func.sum(case((filtro_abandonos, valor_total_pedido), else_=0)),
             0,
         ),
         db.func.sum(case((filtro_abertos, 1), else_=0)),
@@ -4472,7 +4510,12 @@ def api_admin_historico_pedidos_usuario(usuario_id):
             if itens_recuperados
             else recalcular_total_pedido(pedido)
         )
-        frete = None if itens_recuperados else pedido.frete_estimado or 0
+        if itens_recuperados:
+            frete = None
+        elif pedido.frete_tipo == 'Excursão':
+            frete = taxa_excursao_centavos(pedido.frete_tipo) / 100
+        else:
+            frete = pedido.frete_estimado or 0
         resultado.append({
             "id": pedido.id,
             "status": pedido.status,
@@ -4866,6 +4909,8 @@ def api_carrinho_visitante():
                 "carrinho": [],
                 "nome_cliente": session.get(CHAVE_NOME_CARRINHO_VISITANTE),
                 "whatsapp": session.get(CHAVE_WHATSAPP_CARRINHO_VISITANTE),
+                "frete_tipo": 'Correios',
+                "frete": 0,
             })
         ultima_atividade = (
             carrinho_visitante.ultima_atividade_cliente_em
@@ -4880,6 +4925,8 @@ def api_carrinho_visitante():
                 "carrinho": [],
                 "nome_cliente": carrinho_visitante.nome_cliente,
                 "whatsapp": carrinho_visitante.whatsapp,
+                "frete_tipo": carrinho_visitante.frete_tipo or 'Correios',
+                "frete": carrinho_visitante.frete_estimado or 0,
             })
         try:
             itens = json.loads(carrinho_visitante.itens or '[]')
@@ -4894,6 +4941,8 @@ def api_carrinho_visitante():
             "carrinho": itens,
             "nome_cliente": carrinho_visitante.nome_cliente,
             "whatsapp": carrinho_visitante.whatsapp,
+            "frete_tipo": carrinho_visitante.frete_tipo or 'Correios',
+            "frete": carrinho_visitante.frete_estimado or 0,
         })
 
     if not compras_ativas():
@@ -4959,6 +5008,8 @@ def api_carrinho_visitante():
         if carrinho_visitante:
             carrinho_visitante.itens = '[]'
             carrinho_visitante.valor_total = 0
+            carrinho_visitante.frete_tipo = 'Correios'
+            carrinho_visitante.frete_estimado = 0
             carrinho_visitante.status = 'ABANDONADO'
             carrinho_visitante.data_atualizacao = datetime.utcnow()
             db.session.commit()
@@ -5025,7 +5076,13 @@ def api_carrinho_visitante():
             'estoqueMax': estoque_disponivel,
         })
 
-    frete_tipo = 'Correios'
+    frete_tipo_anterior = (
+        carrinho_visitante.frete_tipo
+        if carrinho_visitante and carrinho_visitante.status == 'ABERTO'
+        else 'Correios'
+    )
+    frete_tipo = normalizar_tipo_frete(dados.get('frete_tipo'), frete_tipo_anterior)
+    frete_excursao_centavos = taxa_excursao_centavos(frete_tipo)
     subtotal_centavos = sum(
         round(float(item['preco']) * 100) * int(item['quantidade'])
         for item in itens_ajustados
@@ -5039,7 +5096,7 @@ def api_carrinho_visitante():
     carrinho_visitante.itens = json.dumps(itens_ajustados, ensure_ascii=False)
     carrinho_visitante.valor_total = subtotal_centavos / 100
     carrinho_visitante.frete_tipo = frete_tipo
-    carrinho_visitante.frete_estimado = 0
+    carrinho_visitante.frete_estimado = frete_excursao_centavos / 100
     carrinho_visitante.data_atualizacao = datetime.utcnow()
     if atividade_cliente:
         carrinho_visitante.ultima_atividade_cliente_em = carrinho_visitante.data_atualizacao
@@ -5049,6 +5106,8 @@ def api_carrinho_visitante():
         "carrinho": itens_ajustados,
         "nome_cliente": nome_cliente,
         "whatsapp": whatsapp_cliente,
+        "frete_tipo": frete_tipo,
+        "frete": frete_excursao_centavos / 100,
     })
 
 
@@ -5066,8 +5125,6 @@ def sync_carrinho():
     if not isinstance(novo_carrinho, list):
         return jsonify({"sucesso": False, "mensagem": "Os itens da sacola são inválidos."}), 400
     novo_carrinho = deduplicar_itens_por_variacao(novo_carrinho)
-    frete_tipo = 'Correios'
-    valor_frete = 0
     observacao = dados.get('observacao', '')
     if not isinstance(observacao, str) or len(observacao) > 2000:
         return jsonify({"sucesso": False, "mensagem": "A observação deve ter no máximo 2000 caracteres."}), 400
@@ -5182,6 +5239,7 @@ def sync_carrinho():
     if not novo_carrinho and pedido:
         pedido.itens = '[]'
         pedido.frete_estimado = 0
+        pedido.frete_tipo = 'Correios'
         pedido.observacao = None
         recalcular_total_pedido(pedido)
         converter_carrinho_visitante(pedido)
@@ -5222,7 +5280,12 @@ def sync_carrinho():
             )
 
         pedido.itens = json.dumps(carrinho_ajustado)
-        pedido.frete_estimado = round(valor_frete * 100) / 100
+        frete_tipo = normalizar_tipo_frete(
+            dados.get('frete_tipo'),
+            normalizar_tipo_frete(pedido.frete_tipo, 'Correios'),
+        )
+        valor_frete_centavos = taxa_excursao_centavos(frete_tipo)
+        pedido.frete_estimado = valor_frete_centavos / 100
         pedido.frete_tipo = frete_tipo
         recalcular_total_pedido(pedido)
         pedido.observacao = observacao.strip() or None
@@ -5497,8 +5560,11 @@ def checkout_pagamento():
     if subtotal < VALOR_MINIMO_ATACADO and not current_user.pedido_sem_minimo:
         return jsonify({"sucesso": False, "mensagem": f"Para finalizar a compra, o pedido mínimo é de R$ {VALOR_MINIMO_ATACADO:,.2f}. Adicione mais produtos ao carrinho."})
 
-    frete_tipo = 'Correios'
-    frete = 0
+    frete_tipo = normalizar_tipo_frete(
+        dados.get('frete_tipo'),
+        normalizar_tipo_frete(pedido.frete_tipo, 'Correios'),
+    )
+    frete_centavos = taxa_excursao_centavos(frete_tipo)
 
     observacao = dados.get('observacao', pedido.observacao or '')
     if not isinstance(observacao, str) or len(observacao) > 2000:
@@ -5510,7 +5576,7 @@ def checkout_pagamento():
             return jsonify({"sucesso": False, "mensagem": erro_estoque}), 409
 
     pedido.frete_tipo = frete_tipo
-    pedido.frete_estimado = frete
+    pedido.frete_estimado = frete_centavos / 100
     subtotal, total_pagamento = recalcular_total_pedido(pedido)
     pedido.observacao = observacao.strip() or None
     if current_user.cliente_especial:
@@ -5679,7 +5745,7 @@ def checkout_pagamento():
         }), 502
 
     pedido.payment_id = payment_id
-    pedido.frete_estimado = frete
+    pedido.frete_estimado = frete_centavos / 100
     pedido.valor_total_pix = round(total_pagamento, 2)
     pedido.data_atualizacao = datetime.utcnow()
     try:
@@ -5750,7 +5816,7 @@ def dados_resumo_pedido(pedido):
 
     try:
         subtotal, total = recalcular_total_pedido(pedido)
-        frete = 0
+        frete = taxa_excursao_centavos(pedido.frete_tipo) / 100
     except (TypeError, ValueError, OverflowError):
         current_app.logger.exception('Valores inválidos ao preparar o resumo do pedido %s.', pedido.id)
         raise ValueError('Não foi possível calcular os valores deste pedido.')
@@ -5780,8 +5846,8 @@ def mensagem_whatsapp_resumo_pedido(pedido, itens, subtotal, frete, total):
             f" (Ref: {referencia or '-'})"
             f" - Cor: {item.get('cor') or 'Não informada'}"
             f" - Tam. {item.get('tamanho') or 'Não informado'}"
-            f" - R$ {float(item.get('preco') or 0):.2f} cada"
-            f" (R$ {float(item.get('preco') or 0) * int(item.get('quantidade') or 0):.2f})"
+            f" - R$ {formatar_reais(item.get('preco'))} cada"
+            f" (R$ {formatar_reais(float(item.get('preco') or 0) * int(item.get('quantidade') or 0))})"
         )
 
     if pedido.forma_pagamento == 'FORA_DO_SITE':
@@ -5791,7 +5857,7 @@ def mensagem_whatsapp_resumo_pedido(pedido, itens, subtotal, frete, total):
             '',
             *linhas_itens,
             '',
-            f'Subtotal: R$ {subtotal:.2f}',
+            f'Subtotal: R$ {formatar_reais(subtotal)}',
         ]
     else:
         status_pagamento = f'Pagamento confirmado ({forma_pagamento})'
@@ -5801,13 +5867,16 @@ def mensagem_whatsapp_resumo_pedido(pedido, itens, subtotal, frete, total):
             '',
             *linhas_itens,
             '',
-            f'Subtotal: R$ {subtotal:.2f}',
+            f'Subtotal: R$ {formatar_reais(subtotal)}',
         ]
-    linhas.append('Frete: a combinar (pago à parte)')
-    if pedido.forma_pagamento == 'FORA_DO_SITE':
-        linhas.extend([f'Total do pedido: R$ {total:.2f}', 'Status: pago fora do site'])
+    if pedido.frete_tipo == 'Excursão':
+        linhas.append(f'Excursão: R$ {formatar_reais(frete)}')
     else:
-        linhas.extend([f'Total pago: R$ {total:.2f}', f'Status: {status_pagamento}'])
+        linhas.append('Frete: a combinar (pago à parte)')
+    if pedido.forma_pagamento == 'FORA_DO_SITE':
+        linhas.extend([f'Total do pedido: R$ {formatar_reais(total)}', 'Status: pago fora do site'])
+    else:
+        linhas.extend([f'Total pago: R$ {formatar_reais(total)}', f'Status: {status_pagamento}'])
     if pedido.observacao:
         linhas.extend(['', f'Observação: {pedido.observacao}'])
 
@@ -5833,7 +5902,7 @@ def url_whatsapp_pedido_cartao(pedido):
         f" (Ref: {item.get('referencia') or '-'})"
         f" - Cor: {item.get('cor') or 'Não informada'}"
         f" - Tam. {item.get('tamanho') or 'Não informado'}"
-        f" - R$ {float(item.get('preco') or 0) * int(item.get('quantidade') or 0):.2f}"
+        f" - R$ {formatar_reais(float(item.get('preco') or 0) * int(item.get('quantidade') or 0))}"
         for item in itens
     ]
     nome_cliente = pedido.usuario.nome if pedido.usuario else 'Cliente'
@@ -5842,10 +5911,13 @@ def url_whatsapp_pedido_cartao(pedido):
         '',
         *linhas_itens,
         '',
-        f'Subtotal: R$ {subtotal:.2f}',
+        f'Subtotal: R$ {formatar_reais(subtotal)}',
     ]
-    linhas.append('Frete: a combinar (pago à parte)')
-    linhas.extend([f'Total do pedido: R$ {total:.2f}', 'Status: aguardando pagamento com cartão'])
+    if pedido.frete_tipo == 'Excursão':
+        linhas.append(f'Excursão: R$ {formatar_reais(frete)}')
+    else:
+        linhas.append('Frete: a combinar (pago à parte)')
+    linhas.extend([f'Total do pedido: R$ {formatar_reais(total)}', 'Status: aguardando pagamento com cartão'])
     if pedido.observacao:
         linhas.extend(['', f'Observação: {pedido.observacao}'])
 
@@ -5972,8 +6044,8 @@ def api_resumo_pedido(pedido_id):
                 } for item in itens],
                 'subtotal': subtotal,
                 'frete': frete,
-                'tipo_frete': 'Correios',
-                'frete_incluido': False,
+                'tipo_frete': pedido.frete_tipo or 'Outro',
+                'frete_incluido': pedido.frete_tipo == 'Excursão',
                 'desconto': 0,
                 'total': total,
                 'forma_pagamento': {
@@ -6046,10 +6118,12 @@ def confirmar_pagamento_mercadopago(pagamento, payment_id):
                 round(float(item['preco']) * 100) * int(item['quantidade'])
                 for item in itens_pedido
             )
-            frete_centavos = round(float(pedido.frete_estimado or 0) * 100)
             if pedido.frete_tipo == 'Excursão':
-                valores_esperados = {subtotal_centavos + frete_centavos}
+                valores_esperados = {
+                    subtotal_centavos + taxa_excursao_centavos(pedido.frete_tipo)
+                }
             elif pedido.frete_tipo == 'Correios':
+                frete_centavos = round(float(pedido.frete_estimado or 0) * 100)
                 valores_esperados = {subtotal_centavos, subtotal_centavos + frete_centavos}
             else:
                 valores_esperados = {subtotal_centavos}

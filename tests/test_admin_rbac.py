@@ -113,10 +113,15 @@ def test_vendedora_recebe_pedidos_de_clientes_sem_vinculo_com_a_vendedora(app):
         client.get('/admin/logout')
         _login(client, 'vendedora@leyly.com', 'senha-vendedora-123')
         pedidos_vendedora = client.get('/api/admin/pedidos').get_json()
+        detalhes_vendedora = client.get(f'/api/admin/pedidos/{pedido_id}')
+        impressao_vendedora = client.get(f'/admin/pedidos/imprimir-lote?ids={pedido_id}')
 
     assert [pedido['id'] for pedido in pedidos_admin] == [pedido_id]
     assert [pedido['id'] for pedido in pedidos_vendedora] == [pedido_id]
     assert pedidos_vendedora[0]['itens']
+    assert detalhes_vendedora.status_code == 200
+    assert detalhes_vendedora.get_json()['itens']
+    assert impressao_vendedora.status_code == 200
 
 
 def test_admin_pode_alterar_em_lote_apenas_produtos_com_estoque_zerado(app):
@@ -214,6 +219,8 @@ def test_admin_pode_exportar_pedidos_em_pdf_com_foto_e_preco_registrado(app, mon
                 'preco': 101.00,
             }]),
             valor_total=202.00,
+            frete_tipo='Excursão',
+            frete_estimado=10,
         )
         outro_pedido = Pedido(
             usuario_id=usuario.id,
@@ -247,6 +254,8 @@ def test_admin_pode_exportar_pedidos_em_pdf_com_foto_e_preco_registrado(app, mon
         assert 'class="w-full table-fixed break-words text-xs"' in html
         assert 'R$ 101,00' in html
         assert 'R$ 202,00' in html
+        assert '<strong>Excursão:</strong> R$ 10,00' in html
+        assert 'Total da compra: R$ 212,00' in html
         assert 'R$ 102,01' not in html
         assert 'src="/static/catalogo/produto.thumb.webp"' in html
         assert 'crossorigin="anonymous"' in html
