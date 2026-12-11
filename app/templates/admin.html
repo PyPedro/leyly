@@ -2704,7 +2704,8 @@
                 && !cartaoAguardandoDecisao;
             document.getElementById('detalhe-editar').hidden = ['ENVIADO', 'CONCLUIDO', 'ABANDONADO'].includes(p.status);
             document.getElementById('detalhe-cancelar').hidden = finalizado;
-            document.getElementById('detalhe-recuperar').hidden = !['CANCELADO', 'EXPIRADO'].includes(p.status);
+            document.getElementById('detalhe-recuperar').hidden =
+                !['CANCELADO', 'EXPIRADO', 'ABANDONADO'].includes(p.status);
             document.getElementById('detalhe-excluir').hidden = p.status !== 'CONCLUIDO';
             document.getElementById('detalhe-acoes-pagamento').hidden =
                 !['ABERTO', 'PAGAMENTO', 'PENDENTE'].includes(p.status) && !cartaoAguardandoDecisao;
@@ -2718,7 +2719,7 @@
             document.getElementById('detalhe-marcar-enviado').hidden = p.status !== 'SEPARACAO';
             document.getElementById('detalhe-concluir').hidden = p.status !== 'ENVIADO';
             document.getElementById('detalhe-acoes-status').hidden =
-                !['ABERTO', 'PAGAMENTO', 'PENDENTE', 'PAGO', 'SEPARACAO', 'ENVIADO', 'CANCELADO'].includes(p.status)
+                !['ABERTO', 'PAGAMENTO', 'PENDENTE', 'PAGO', 'SEPARACAO', 'ENVIADO', 'CANCELADO', 'EXPIRADO', 'ABANDONADO'].includes(p.status)
                 && !cartaoAguardandoDecisao;
             
             let htmlItens = '';
@@ -3032,11 +3033,13 @@
         async function recuperarPedido() {
             const id = Number(document.getElementById('modalPedidoDetalhes').dataset.pedidoId);
             const pedido = bancoDePedidos[id];
-            if (!pedido || !['CANCELADO', 'EXPIRADO'].includes(pedido.status) || !confirm('Recuperar este pedido para aguardar pagamento e reservar novamente os itens disponíveis?')) return;
+            if (!pedido || !['CANCELADO', 'EXPIRADO', 'ABANDONADO'].includes(pedido.status) || !confirm('Recuperar este pedido para aguardar pagamento e reservar novamente os itens disponíveis?')) return;
             try {
                 const resposta = await fetch(`/admin/pedido/${id}/recuperar`, { method: 'POST' });
                 const dados = await resposta.json();
-                if (!resposta.ok || !dados.success) throw new Error(dados.mensagem || 'Não foi possível recuperar o pedido.');
+                if (!resposta.ok || !dados.success) {
+                    throw new Error(dados.message || dados.mensagem || 'Não foi possível recuperar o pedido.');
+                }
                 document.getElementById('modalPedidoDetalhes').style.display = 'none';
                 carregarPainelUnificado();
                 alert((dados.warnings || []).length

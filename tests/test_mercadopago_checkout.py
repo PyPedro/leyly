@@ -1548,7 +1548,7 @@ def test_admin_lista_e_recupera_carrinho_abandonado_reservando_estoque():
         assert client.get('/api/admin/carrinhos-abandonados').get_json()['carrinhos'] == []
 
     with app.app_context():
-        assert db.session.get(Pedido, pedido_id).status == 'ABERTO'
+        assert db.session.get(Pedido, pedido_id).status == 'PAGAMENTO'
         assert json.loads(Produto.query.one().variantes)[0]['tamanhos'][0]['estoque'] == 6
 
 
@@ -2680,9 +2680,14 @@ def test_admin_nao_recupera_pedido_cancelado_sem_estoque_suficiente():
         'success': False,
         'error': 'estoque_insuficiente',
         'message': (
-            'Nenhum item pode ser recuperado. Estoque insuficiente para Produto teste '
-            '(Preto, P). Disponível: 2.'
+            'A recuperação foi bloqueada. Substitua as peças indisponíveis antes de tentar novamente. '
+            'Estoque insuficiente para Produto teste (Preto, P). '
+            'Solicitado: 4; disponível: 2.'
         ),
+        'itens_indisponiveis': [
+            'Estoque insuficiente para Produto teste (Preto, P). '
+            'Solicitado: 4; disponível: 2.'
+        ],
         'pedido_id': pedido_id,
     }
     with app.app_context():
@@ -2693,7 +2698,7 @@ def test_admin_nao_recupera_pedido_cancelado_sem_estoque_suficiente():
         assert EstoqueMovimento.query.filter_by(pedido_id=pedido_id).count() == 0
 
 
-def test_admin_recupera_itens_disponiveis_de_pedido_cancelado():
+def test_admin_bloqueia_recuperacao_quando_alguma_variacao_esgotou():
     app, _, _ = _criar_app_e_usuario()
     with app.app_context():
         pedido = Pedido.query.one()
@@ -2719,20 +2724,43 @@ def test_admin_recupera_itens_disponiveis_de_pedido_cancelado():
             sessao['admin_logado'] = True
         resposta = client.post(f'/admin/pedido/{pedido_id}/recuperar')
 
-    assert resposta.status_code == 200
+    assert resposta.status_code == 409
     dados = resposta.get_json()
-    assert dados['success'] is True
-    assert dados['itens_recuperados'] == 1
-    assert 'Estoque insuficiente' in dados['warnings'][0]
+    assert dados['success'] is False
+    assert dados['error'] == 'estoque_insuficiente'
+    assert 'Substitua as peças indisponíveis' in dados['message']
+    assert 'Solicitado: 2; disponível: 1.' in dados['itens_indisponiveis'][0]
     with app.app_context():
         pedido = db.session.get(Pedido, pedido_id)
         produto = db.session.get(Produto, produto_id)
         itens = json.loads(pedido.itens)
         tamanhos = json.loads(produto.variantes)[0]['tamanhos']
-        assert pedido.status == 'PAGAMENTO'
-        assert [item['tamanho'] for item in itens] == ['P']
+        assert pedido.status == 'CANCELADO'
+        assert [item['tamanho'] for item in itens] == ['P', 'M']
         assert pedido.valor_total == 400
-        assert [tamanho['estoque'] for tamanho in tamanhos] == [6, 1]
+        assert [tamanho['estoque'] for tamanho in tamanhos] == [10, 1]
+
+
+def test_admin_recupera_pedido_abandonado_para_aguardando_pagamento():
+    app, _, _ = _criar_app_e_usuario()
+    with app.app_context():
+        pedido = Pedido.query.one()
+        pedido.status = 'ABANDONADO'
+        pedido.forma_pagamento = 'MERCADO_PAGO'
+        pedido_id = pedido.id
+        db.session.commit()
+
+    with app.test_client() as client:
+        with client.session_transaction() as sessao:
+            sessao['admin_logado'] = True
+        resposta = client.post(f'/admin/pedido/{pedido_id}/recuperar')
+
+    assert resposta.status_code == 200
+    assert resposta.get_json()['success'] is True
+    with app.app_context():
+        pedido = db.session.get(Pedido, pedido_id)
+        assert pedido.status == 'PAGAMENTO'
+        assert pedido.data_pagamento is None
 
 
 def test_admin_recupera_pedido_expirado_e_limpa_pix_inativo():

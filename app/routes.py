@@ -2508,12 +2508,21 @@ def api_admin_recuperar_carrinho_abandonado(pedido_id):
         return jsonify({"sucesso": False, "mensagem": erro_estoque}), 409
 
     try:
+        pedido.status = 'PAGAMENTO'
+        pedido.payment_id = None
+        pedido.pix_ativo = False
+        pedido.pix_expira_em = None
+        pedido.pix_expirado_em = None
+        pedido.data_pagamento = None
+        pedido.numero_separacao = None
+        pedido.data_atualizacao = datetime.utcnow()
+        pedido.ultima_atividade_cliente_em = pedido.data_atualizacao
         db.session.commit()
     except Exception:
         db.session.rollback()
         current_app.logger.exception('Falha ao recuperar o carrinho abandonado do pedido %s.', pedido_id)
         return jsonify({"sucesso": False, "mensagem": "Não foi possível recuperar o carrinho agora."}), 500
-    return jsonify({"sucesso": True, "mensagem": "Carrinho recuperado e estoque reservado por 45 minutos sem atividade."})
+    return jsonify({"sucesso": True, "mensagem": "Pedido recuperado e enviado para aguardando pagamento."})
 
 @main_bp.route('/api/admin/pedidos/atualizar-status', methods=['POST'])
 @role_required('admin', 'vendedora')
@@ -3333,10 +3342,15 @@ def admin_recuperar_pedido_pago(id):
     pedido = Pedido.query.filter_by(id=id).with_for_update().first()
     if not pedido:
         return jsonify({"success": False, "mensagem": "Pedido não encontrado."}), 404
-    if pedido.status not in {'CANCELADO', 'EXPIRADO'}:
+    if pedido.status not in {'CANCELADO', 'EXPIRADO', 'ABANDONADO'}:
         return jsonify({
             "success": False,
-            "mensagem": "Somente pedidos cancelados ou expirados podem ser recuperados.",
+            "mensagem": "Somente pedidos cancelados, expirados ou abandonados podem ser recuperados.",
+        }), 409
+    if pedido.status == 'ABANDONADO' and pedido.forma_pagamento == 'CARTAO_WHATSAPP':
+        return jsonify({
+            "success": False,
+            "mensagem": "Pedidos no cartão aguardam confirmação ou cancelamento administrativo.",
         }), 409
     if pedido.status in STATUS_PEDIDOS_PAGOS or pedido.data_pagamento or pedido.numero_separacao:
         return jsonify({
@@ -3350,7 +3364,6 @@ def admin_recuperar_pedido_pago(id):
             raise ValueError("Os itens deste pedido estão inválidos ou vazios.")
 
         saidas_por_variacao = {}
-        itens_disponiveis = []
         itens_indisponiveis = []
         for item in itens:
             if not isinstance(item, dict):
@@ -3404,31 +3417,25 @@ def admin_recuperar_pedido_pago(id):
                     'estoque': int(tamanho_configurado.get('estoque') or 0),
                 }
             saidas_por_variacao[chave]['quantidade'] += quantidade
-            itens_disponiveis.append(item)
 
         for chave, saida in list(saidas_por_variacao.items()):
             if saida['quantidade'] > saida['estoque']:
                 itens_indisponiveis.append(
                     f"Estoque insuficiente para {saida['produto'].nome} "
                     f"({saida['cor'] or 'Cor não definida'}, {saida['tamanho']}). "
-                    f"Disponível: {saida['estoque']}."
+                    f"Solicitado: {saida['quantidade']}; disponível: {saida['estoque']}."
                 )
-                saidas_por_variacao.pop(chave)
-                itens_disponiveis = [
-                    item for item in itens_disponiveis
-                    if not (
-                        int(item.get('id')) == chave[0]
-                        and chave_cor(item.get('cor')) == chave[1]
-                        and str(item.get('tamanho') or '').strip().casefold() == chave[2]
-                    )
-                ]
 
-        if not saidas_por_variacao:
+        if itens_indisponiveis:
             db.session.rollback()
             return jsonify({
                 "success": False,
                 "error": "estoque_insuficiente",
-                "message": "Nenhum item pode ser recuperado. " + " ".join(itens_indisponiveis),
+                "message": (
+                    "A recuperação foi bloqueada. Substitua as peças indisponíveis antes de tentar novamente. "
+                    + " ".join(itens_indisponiveis)
+                ),
+                "itens_indisponiveis": itens_indisponiveis,
                 "pedido_id": pedido.id,
             }), 409
 
@@ -3448,7 +3455,6 @@ def admin_recuperar_pedido_pago(id):
                     f"({saida['cor'] or 'Cor não definida'}, {saida['tamanho']})."
                 )
 
-        pedido.itens = json.dumps(itens_disponiveis, ensure_ascii=False)
         pedido.status = 'PAGAMENTO'
         pedido.payment_id = None
         pedido.pix_ativo = False
@@ -3472,7 +3478,7 @@ def admin_recuperar_pedido_pago(id):
 
     return jsonify({
         "success": True,
-        "warnings": itens_indisponiveis,
+        "warnings": [],
         "itens_recuperados": len(saidas_por_variacao),
     })
 
