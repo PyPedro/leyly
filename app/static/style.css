@@ -2669,6 +2669,8 @@ body.has-open-store-sheet {
     }
 
     #gradeModal {
+        height: 100vh;
+        height: 100dvh;
         align-items: flex-end !important;
         padding-top: env(safe-area-inset-top);
     }
@@ -2710,6 +2712,7 @@ body.has-open-store-sheet {
     }
 
     .grade-modal-footer {
+        z-index: 1;
         margin-inline: -16px;
         padding: 10px 16px max(12px, env(safe-area-inset-bottom));
     }
