@@ -2799,8 +2799,8 @@ def api_admin_confirmar_pagamento_pedido():
         pedido.status == 'ABANDONADO'
         and pedido.forma_pagamento == 'CARTAO_WHATSAPP'
     )
-    if pedido.status not in {'ABERTO', 'PAGAMENTO', 'PENDENTE'} and not pedido_cartao_abandonado:
-        return jsonify({"sucesso": False, "mensagem": "Só é possível confirmar o pagamento de pedidos abertos ou aguardando pagamento."}), 409
+    if pedido.status not in {'ABERTO', 'PAGAMENTO', 'PENDENTE', 'ABANDONADO', 'CANCELADO', 'EXPIRADO'} and not pedido_cartao_abandonado:
+        return jsonify({"sucesso": False, "mensagem": "Só é possível confirmar o pagamento de pedidos abertos, aguardando pagamento ou recuperáveis pela gestão."}), 409
     if forma_pagamento not in {'MERCADO_PAGO', 'FORA_DO_SITE', 'CARTAO_WHATSAPP'}:
         return jsonify({"sucesso": False, "mensagem": "Selecione uma forma de pagamento válida."}), 400
     if pedido_cartao_abandonado and forma_pagamento != 'CARTAO_WHATSAPP':
@@ -2808,19 +2808,47 @@ def api_admin_confirmar_pagamento_pedido():
 
     try:
         itens = json.loads(pedido.itens or '[]')
-        if not isinstance(itens, list) or not itens:
-            raise ValueError
-        subtotal_centavos = 0
+    except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
+        itens = []
+
+    subtotal_centavos = 0
+    possui_item_valido = False
+    todos_os_precos_validos = True
+    if isinstance(itens, list):
         for item in itens:
             if not isinstance(item, dict):
-                raise ValueError
-            quantidade = int(item.get('quantidade') or 0)
-            preco_centavos = round(float(item.get('preco') or 0) * 100)
-            if quantidade <= 0 or preco_centavos <= 0:
-                raise ValueError
-            subtotal_centavos += preco_centavos * quantidade
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return jsonify({"sucesso": False, "mensagem": "Os itens deste pedido estão inválidos e o pagamento não pode ser confirmado."}), 409
+                continue
+            try:
+                quantidade = int(item.get('quantidade') or 0)
+                preco = float(item.get('preco') or 0)
+            except (TypeError, ValueError):
+                continue
+            if quantidade <= 0:
+                continue
+            possui_item_valido = True
+            if preco > 0:
+                subtotal_centavos += round(preco * 100) * quantidade
+            else:
+                todos_os_precos_validos = False
+
+    try:
+        valor_pedido_centavos = round(float(pedido.valor_total or 0) * 100)
+    except (TypeError, ValueError):
+        valor_pedido_centavos = 0
+
+    if not todos_os_precos_validos or not possui_item_valido:
+        if valor_pedido_centavos > 0:
+            subtotal_centavos = valor_pedido_centavos
+
+    if not possui_item_valido:
+        try:
+            valor_pedido = float(pedido.valor_total or 0)
+        except (TypeError, ValueError):
+            valor_pedido = 0
+        subtotal_centavos = round(valor_pedido * 100)
+
+    if subtotal_centavos <= 0:
+        subtotal_centavos = round(float(pedido.valor_total_pix or pedido.valor_total or 0) * 100)
 
     if subtotal_centavos < round(VALOR_MINIMO_ATACADO * 100) and not pedido.usuario.pedido_sem_minimo:
         return jsonify({"sucesso": False, "mensagem": f"Não é possível confirmar o pedido abaixo do mínimo de R$ {VALOR_MINIMO_ATACADO:,.2f}."}), 409
@@ -3439,10 +3467,10 @@ def admin_recuperar_pedido_pago(id):
     pedido = Pedido.query.filter_by(id=id).with_for_update().first()
     if not pedido:
         return jsonify({"success": False, "mensagem": "Pedido não encontrado."}), 404
-    if pedido.status not in {'CANCELADO', 'EXPIRADO', 'ABANDONADO'}:
+    if pedido.status not in {'CANCELADO', 'EXPIRADO', 'ABANDONADO', 'ABERTO', 'PAGAMENTO', 'PENDENTE'}:
         return jsonify({
             "success": False,
-            "mensagem": "Somente pedidos cancelados, expirados ou abandonados podem ser recuperados.",
+            "mensagem": "Somente pedidos não pagos, cancelados, expirados, abandonados ou em andamento podem ser recuperados.",
         }), 409
     if pedido.status == 'ABANDONADO' and pedido.forma_pagamento == 'CARTAO_WHATSAPP':
         return jsonify({
@@ -3454,6 +3482,31 @@ def admin_recuperar_pedido_pago(id):
             "success": False,
             "mensagem": "Este pedido já possui pagamento confirmado e não pode ser recuperado.",
         }), 409
+
+    if pedido.status in {'ABERTO', 'PAGAMENTO', 'PENDENTE'}:
+        pedido.status = 'PAGAMENTO'
+        pedido.payment_id = None
+        pedido.pix_ativo = False
+        pedido.pix_expira_em = None
+        pedido.pix_expirado_em = None
+        pedido.data_pagamento = None
+        pedido.numero_separacao = None
+        pedido.ultima_atividade_cliente_em = datetime.utcnow()
+        pedido.data_atualizacao = pedido.ultima_atividade_cliente_em
+        pedido.frete_estimado = taxa_excursao_centavos(pedido.frete_tipo) / 100
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception('Falha ao reativar o pedido em andamento %s.', pedido.id)
+            return jsonify({"success": False, "mensagem": "Não foi possível recuperar o pedido."}), 500
+        return jsonify({
+            "success": True,
+            "warnings": [],
+            "itens_recuperados": 0,
+            "pedido_id": pedido.id,
+            "status": pedido.status,
+        })
 
     try:
         itens = json.loads(pedido.itens or '[]')
