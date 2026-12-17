@@ -7,7 +7,7 @@ from flask_login import login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 import mercadopago
-from sqlalchemy import and_, case, event, or_, text
+from sqlalchemy import and_, case, event, or_, text, String
 from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import requests
@@ -2127,17 +2127,23 @@ def api_admin_pedidos():
     inicio, fim_exclusivo, erro_periodo = limites_periodo_requisicao()
     if erro_periodo:
         return jsonify({"sucesso": False, "mensagem": erro_periodo}), 400
+    busca = re.sub(r'\s+', ' ', str(
+        request.args.get('busca') or request.args.get('q') or ''
+    ).strip())
+    busca_normalizada = busca.casefold()
+    busca_sql = f'%{busca}%'
+    telefone_busca = re.sub(r'\D', '', busca)
     limpar_carrinhos_abandonados()
     limpar_carrinhos_visitantes_expirados()
 
-    chave_cache = ('pedidos', inicio, fim_exclusivo)
-    dados_cache = _get_admin_panel_cache(chave_cache)
+    chave_cache = ('pedidos', inicio, fim_exclusivo, busca_normalizada)
+    dados_cache = None if busca else _get_admin_panel_cache(chave_cache)
     if dados_cache is not None:
         resposta = jsonify(dados_cache)
         resposta.headers['Cache-Control'] = 'private, no-store'
         return resposta
 
-    pedidos = Pedido.query.options(
+    consulta_pedidos = Pedido.query.options(
         load_only(
             Pedido.id,
             Pedido.usuario_id,
@@ -2158,7 +2164,40 @@ def api_admin_pedidos():
             Pedido.payment_id,
         ),
         joinedload(Pedido.usuario).load_only(Usuario.id, Usuario.nome, Usuario.whatsapp),
-    ).order_by(Pedido.id.asc()).all()
+    )
+    if busca:
+        filtros_pedidos = [
+            Pedido.nome_cliente.ilike(busca_sql),
+            Pedido.id.cast(String).ilike(busca_sql),
+            Usuario.nome.ilike(busca_sql),
+            Usuario.whatsapp.ilike(busca_sql),
+        ]
+        codigo_visitante = re.search(r'(?:V[-\s]?)(\d+)', busca, re.IGNORECASE)
+        if codigo_visitante:
+            ids_pedidos_referencia = [
+                carrinho.pedido_id
+                for carrinho in CarrinhoVisitante.query.filter(
+                    CarrinhoVisitante.id == int(codigo_visitante.group(1))
+                ).all()
+                if carrinho.pedido_id
+            ]
+            if ids_pedidos_referencia:
+                filtros_pedidos.append(Pedido.id.in_(ids_pedidos_referencia))
+        if telefone_busca:
+            filtros_pedidos.append(
+                db.func.replace(
+                    db.func.replace(
+                        db.func.replace(
+                            db.func.replace(db.func.replace(Usuario.whatsapp, ' ', ''), '-', ''),
+                            '(', '',
+                        ),
+                        ')', '',
+                    ),
+                    '+', '',
+                ).ilike(f'%{telefone_busca}%')
+            )
+        consulta_pedidos = consulta_pedidos.outerjoin(Pedido.usuario).filter(or_(*filtros_pedidos))
+    pedidos = consulta_pedidos.order_by(Pedido.id.asc()).all()
     ids_pedidos = [pedido.id for pedido in pedidos]
     referencias_visitantes = {}
     if ids_pedidos:
@@ -2258,7 +2297,35 @@ def api_admin_pedidos():
             "frete_estimado": p.frete_estimado or 0, "taxa_excursao": taxa_excursao, "itens": itens_enriquecidos, "aberto_em": utc_para_recife(p.criado_em).strftime('%d/%m/%Y %H:%M'), "atualizado": utc_para_recife(p.data_atualizacao).strftime('%d/%m %H:%M'), "no_periodo": data_dentro_periodo(data_referencia_pedido(p), inicio, fim_exclusivo)
         })
 
-    carrinhos_visitantes = CarrinhoVisitante.query.filter_by(status='ABERTO').order_by(
+    consulta_carrinhos = CarrinhoVisitante.query
+    if busca:
+        filtros_carrinhos = [
+            CarrinhoVisitante.nome_cliente.ilike(busca_sql),
+            CarrinhoVisitante.whatsapp.ilike(busca_sql),
+            CarrinhoVisitante.status.ilike(busca_sql),
+            CarrinhoVisitante.id.cast(String).ilike(busca_sql),
+            CarrinhoVisitante.pedido_id.cast(String).ilike(busca_sql),
+        ]
+        codigo_visitante = re.search(r'(?:V[-\s]?)(\d+)', busca, re.IGNORECASE)
+        if codigo_visitante:
+            filtros_carrinhos.append(CarrinhoVisitante.id == int(codigo_visitante.group(1)))
+        if telefone_busca:
+            filtros_carrinhos.append(
+                db.func.replace(
+                    db.func.replace(
+                        db.func.replace(
+                            db.func.replace(db.func.replace(CarrinhoVisitante.whatsapp, ' ', ''), '-', ''),
+                            '(', '',
+                        ),
+                        ')', '',
+                    ),
+                    '+', '',
+                ).ilike(f'%{telefone_busca}%')
+            )
+        consulta_carrinhos = consulta_carrinhos.filter(or_(*filtros_carrinhos))
+    else:
+        consulta_carrinhos = consulta_carrinhos.filter_by(status='ABERTO')
+    carrinhos_visitantes = consulta_carrinhos.order_by(
         CarrinhoVisitante.data_atualizacao.asc(),
         CarrinhoVisitante.id.asc(),
     ).all()
@@ -2298,7 +2365,8 @@ def api_admin_pedidos():
             'endereco': None,
             'frete_tipo': carrinho_visitante.frete_tipo,
             'frete_estimado': carrinho_visitante.frete_estimado or 0,
-            'status': 'ABERTO',
+            'status': carrinho_visitante.status,
+            'status_label': 'EM ANDAMENTO (COMPRANDO)' if carrinho_visitante.status == 'ABERTO' else carrinho_visitante.status,
             'forma_pagamento': None,
             'total': subtotal,
             'total_pedido': total_pedido,
