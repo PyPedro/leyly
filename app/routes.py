@@ -3583,237 +3583,194 @@ def admin_recuperar_pedido_pago(id):
 @main_bp.route('/admin/recuperar-v0884', methods=['GET', 'POST'])
 @role_required('admin')
 def admin_recuperar_pedido_v0884():
+    carrinho = db.session.get(CarrinhoVisitante, 884)
+    pedido = carrinho.pedido if carrinho and carrinho.pedido_id else None
+
+    if pedido is None:
+        pedido = Pedido.query.filter(Pedido.observacao.ilike('%V-0884%')).first()
+
+    if pedido is None:
+        pedido = Pedido.query.filter(
+            or_(
+                Pedido.nome_cliente.ilike('%Ana Carolina Oliveira Porto%'),
+                Pedido.usuario.has(
+                    or_(
+                        Usuario.nome.ilike('%Ana Carolina Oliveira Porto%'),
+                        Usuario.whatsapp.ilike('%33988128478%'),
+                    )
+                ),
+            )
+        ).order_by(Pedido.id.desc()).first()
+
+    if pedido is None:
+        pedido = db.session.get(Pedido, 884)
+
+    if pedido is None:
+        if request.method == 'GET':
+            return '<h1>Pedido #V-0884 não encontrado no banco</h1>', 404
+        return '<h1>Pedido #V-0884 não encontrado no banco</h1>', 404
+
+    try:
+        itens_atuais = json.loads(pedido.itens or '[]')
+    except (TypeError, json.JSONDecodeError):
+        itens_atuais = []
+
+    quantidade_atual = sum(
+        int(item.get('quantidade') or 0)
+        for item in itens_atuais
+        if isinstance(item, dict)
+    ) if isinstance(itens_atuais, list) else 0
+
     if request.method == 'GET':
         return (
-            '<h1>Recuperar Pedido #V-0884</h1>'
+            '<h1>Pedido #V-0884 localizado</h1>'
+            f'<p>ID real: {pedido.id}</p>'
+            f'<p>Status atual: {pedido.status}</p>'
+            f'<p>Quantidade de itens atual: {quantidade_atual}</p>'
             '<form method="post">'
-            '<button type="submit">Confirmar recuperação</button>'
+            '<button type="submit">Reconstruir itens e restaurar no painel</button>'
             '</form>'
         ), 200
 
-    carrinho_existente = db.session.get(CarrinhoVisitante, 884)
-    pedido_por_observacao = Pedido.query.filter(
-        Pedido.observacao.ilike('%V-0884%')
-    ).first()
-    if carrinho_existente or pedido_por_observacao:
-        pedido_existente = (
-            db.session.get(Pedido, carrinho_existente.pedido_id)
-            if carrinho_existente and carrinho_existente.pedido_id else pedido_por_observacao
-        )
-        return (
-            '<h1>Pedido #V-0884 já existe</h1>'
-            f'<p>Nenhuma alteração foi feita.{f" Pedido interno: #{pedido_existente.id}" if pedido_existente else ""}</p>'
-        ), 200
-
     try:
-        usuario = Usuario.query.filter(
-            or_(
-                Usuario.nome.ilike('Ana Carolina Oliveira Porto'),
-                Usuario.whatsapp.ilike('%33988128478%'),
-            )
-        ).first()
-        if not usuario:
-            usuario = Usuario(
-                nome='Ana Carolina Oliveira Porto',
-                email='ana.carolina.porto.v0884@cliente.temporario.local',
-                senha=generate_password_hash(secrets.token_urlsafe(24)),
-                whatsapp='33988128478',
-            )
-            db.session.add(usuario)
-            db.session.flush()
-
-        usuario.nome = 'Ana Carolina Oliveira Porto'
-        usuario.whatsapp = '33988128478'
-
-        data_original = recife_para_utc(datetime(2026, 12, 17, 10, 47))
-        pedido = Pedido(
-            usuario_id=usuario.id,
-            nome_cliente='Ana Carolina Oliveira Porto',
-            observacao='Pedido recuperado temporariamente. Código de referência: V-0884',
-            status='PAGO',
-            forma_pagamento='MERCADO_PAGO',
-            itens='[]',
-            valor_total=353.50,
-            frete_estimado=0,
-            frete_tipo='Não selecionado',
-            criado_em=data_original,
-            ultima_atividade_cliente_em=data_original,
-            data_atualizacao=data_original,
-            data_pagamento=data_original,
-        )
-        db.session.add(pedido)
-        db.session.flush()
+        usuario = pedido.usuario
+        if usuario:
+            usuario.nome = 'Ana Carolina Oliveira Porto'
+            usuario.whatsapp = '33988128478'
+        pedido.nome_cliente = 'Ana Carolina Oliveira Porto'
 
         itens_para_recuperar = [
-            {'nome': 'Conjunto short saia e top', 'referencia': '473', 'tamanho': 'G', 'quantidade': 1},
-            {'nome': 'Conjunto short saia e top', 'referencia': '473', 'tamanho': 'M', 'quantidade': 4},
-            {'nome': 'Vestido esportivo', 'referencia': '467', 'tamanho': 'M', 'quantidade': 1},
-            {'nome': 'Calça Flare', 'referencia': '443', 'tamanho': 'G', 'quantidade': 1},
-            {'nome': 'Saia com short e bolso', 'referencia': '523', 'tamanho': 'M', 'quantidade': 1},
-            {'nome': 'Top alça lado só', 'referencia': '151', 'tamanho': 'M', 'quantidade': 2},
-            {'nome': 'Top alça lado só', 'referencia': '151', 'tamanho': 'G', 'quantidade': 1},
-            {'nome': 'Top', 'referencia': '429', 'tamanho': 'GG', 'quantidade': 1},
-            {'nome': 'Top ombro só com detalhe', 'referencia': '273', 'tamanho': 'G', 'quantidade': 1},
+            {'nome': 'Conjunto short saia e top', 'referencia': '473', 'tamanho': 'G'},
+            {'nome': 'Conjunto short saia e top', 'referencia': '473', 'tamanho': 'M'},
+            {'nome': 'Conjunto short saia e top', 'referencia': '473', 'tamanho': 'M'},
+            {'nome': 'Conjunto short saia e top', 'referencia': '473', 'tamanho': 'M'},
+            {'nome': 'Conjunto short saia e top', 'referencia': '473', 'tamanho': 'M'},
+            {'nome': 'Conjunto short saia e top', 'referencia': '473', 'tamanho': 'G'},
+            {'nome': 'Vestido esportivo', 'referencia': '467', 'tamanho': 'M'},
+            {'nome': 'Calça Flare', 'referencia': '443', 'tamanho': 'G'},
+            {'nome': 'Saia com short e bolso', 'referencia': '523', 'tamanho': 'M'},
+            {'nome': 'Top alça lado só', 'referencia': '151', 'tamanho': 'M'},
+            {'nome': 'Top alça lado só', 'referencia': '151', 'tamanho': 'M'},
+            {'nome': 'Top alça lado só', 'referencia': '151', 'tamanho': 'G'},
+            {'nome': 'Top', 'referencia': '429', 'tamanho': 'GG'},
+            {'nome': 'Top ombro só com detalhe', 'referencia': '273', 'tamanho': 'G'},
         ]
 
         itens_recuperados = []
         avisos = []
+        total_com_precos = 0
         precos_encontrados = 0
-        saidas_agrupadas = {}
 
         for especificacao in itens_para_recuperar:
             produto = Produto.query.filter(
                 db.func.lower(db.func.trim(Produto.codigo)) ==
-                especificacao['referencia'].strip().casefold()
+                especificacao['referencia'].casefold()
             ).first()
-            if not produto:
-                avisos.append(f"REF {especificacao['referencia']} não encontrada")
-                continue
-
+            cor_encontrada = 'Não informado'
             tamanho_encontrado = None
-            cor_encontrada = None
-            candidatos = []
-            for variante in variantes_do_produto(produto):
-                tamanho = next(
-                    (
-                        grade for grade in variante.get('tamanhos', [])
-                        if str(grade.get('nome') or '').strip().casefold()
-                        == especificacao['tamanho'].casefold()
-                    ),
-                    None,
-                )
-                if tamanho:
-                    candidatos.append((variante, tamanho))
 
-            if len(candidatos) == 1:
-                variante, tamanho_encontrado = candidatos[0]
-                cor_encontrada = variante.get('cor') or 'Não informado'
-            elif not candidatos:
-                tamanho_encontrado = next(
-                    (
-                        grade for grade in grade_do_produto(produto)
-                        if str(grade.get('nome') or '').strip().casefold()
-                        == especificacao['tamanho'].casefold()
-                    ),
-                    None,
-                )
-                cor_encontrada = 'Não informado'
+            if produto:
+                candidatos = []
+                for variante in variantes_do_produto(produto):
+                    tamanho = next(
+                        (
+                            grade for grade in variante.get('tamanhos', [])
+                            if str(grade.get('nome') or '').strip().casefold()
+                            == especificacao['tamanho'].casefold()
+                        ),
+                        None,
+                    )
+                    if tamanho:
+                        candidatos.append((variante, tamanho))
 
-            if tamanho_encontrado:
-                preco_base = tamanho_encontrado.get('preco') or preco_tamanho(
-                    produto, especificacao['tamanho']
-                )
-                precos = precos_para_venda(produto, preco_base)
-                precos_encontrados += 1
+                if len(candidatos) == 1:
+                    variante, tamanho_encontrado = candidatos[0]
+                    cor_encontrada = variante.get('cor') or 'Não informado'
+                elif not candidatos:
+                    tamanho_encontrado = next(
+                        (
+                            grade for grade in grade_do_produto(produto)
+                            if str(grade.get('nome') or '').strip().casefold()
+                            == especificacao['tamanho'].casefold()
+                        ),
+                        None,
+                    )
+
+                if tamanho_encontrado:
+                    preco_base = tamanho_encontrado.get('preco') or preco_tamanho(
+                        produto, especificacao['tamanho']
+                    )
+                    precos = precos_para_venda(produto, preco_base)
+                    preco_item = float(precos.get('preco') or 0)
+                    if preco_item > 0:
+                        total_com_precos += preco_item
+                        precos_encontrados += 1
+                else:
+                    precos = {'preco_original': 0, 'preco': 0}
+                    avisos.append(
+                        f"Variação não encontrada: REF {especificacao['referencia']} "
+                        f"{especificacao['tamanho']}"
+                    )
             else:
                 precos = {'preco_original': 0, 'preco': 0}
-                avisos.append(
-                    f"Variação não encontrada: REF {especificacao['referencia']} "
-                    f"{especificacao['tamanho']}"
-                )
+                avisos.append(f"REF {especificacao['referencia']} não encontrada")
 
-            for _ in range(especificacao['quantidade']):
-                itens_recuperados.append({
-                    'id': produto.id,
-                    'nome': produto.nome,
-                    'cor': cor_encontrada or 'Não informado',
-                    'tamanho': tamanho_encontrado.get('nome') if tamanho_encontrado else especificacao['tamanho'],
-                    'quantidade': 1,
-                    **precos,
-                    'referencia': produto.codigo or especificacao['referencia'],
-                    'codigo': produto.codigo or especificacao['referencia'],
-                    'imagem': produto.imagem_url,
-                })
+            itens_recuperados.append({
+                'id': produto.id if produto else None,
+                'nome': produto.nome if produto else especificacao['nome'],
+                'cor': cor_encontrada,
+                'tamanho': tamanho_encontrado.get('nome')
+                if tamanho_encontrado
+                else especificacao['tamanho'],
+                'quantidade': 1,
+                **precos,
+                'referencia': produto.codigo if produto else especificacao['referencia'],
+                'codigo': produto.codigo if produto else especificacao['referencia'],
+                'imagem': produto.imagem_url if produto else '',
+            })
 
-            if tamanho_encontrado and len(candidatos) <= 1:
-                chave = (
-                    produto.id,
-                    str(cor_encontrada or 'Não informado').casefold(),
-                    str(tamanho_encontrado.get('nome') or especificacao['tamanho']).casefold(),
-                )
-                saidas_agrupadas[chave] = {
-                    'produto': produto,
-                    'cor': cor_encontrada or 'Não informado',
-                    'tamanho': tamanho_encontrado.get('nome') or especificacao['tamanho'],
-                    'estoque': int(tamanho_encontrado.get('estoque') or 0),
-                    'metodo': (
-                        'variante'
-                        if candidatos and candidatos[0][0].get('cor')
-                        else 'grade'
-                    ),
-                    'quantidade': saidas_agrupadas.get(chave, {}).get('quantidade', 0)
-                    + especificacao['quantidade'],
-                }
-
-        if precos_encontrados:
-            pedido.itens = json.dumps(itens_recuperados, ensure_ascii=False)
-            recalcular_total_pedido(pedido)
-        else:
-            pedido.itens = json.dumps(itens_recuperados, ensure_ascii=False)
-            pedido.valor_total = 353.50
-
-        for saida in saidas_agrupadas.values():
-            quantidade = saida['quantidade']
-            produto = saida['produto']
-            if saida['estoque'] < quantidade:
-                avisos.append(
-                    f"Estoque insuficiente; não abatido: REF {produto.codigo}, "
-                    f"{saida['cor']} {saida['tamanho']} "
-                    f"(disponível {saida['estoque']}, solicitado {quantidade})"
-                )
-                continue
-            if saida['metodo'] == 'grade':
-                resultado = atualizar_estoque_grade(produto, saida['tamanho'], -quantidade)
-            else:
-                resultado = atualizar_estoque_variante(
-                    produto,
-                    saida['cor'],
-                    saida['tamanho'],
-                    -quantidade,
-                    origem='AJUSTE_ADMIN',
-                    motivo='Recuperação temporária do pedido V-0884',
-                    pedido_id=pedido.id,
-                    usuario_id=usuario.id,
-                )
-            if resultado is None:
-                avisos.append(
-                    f"Estoque não abatido com segurança: REF {produto.codigo}, "
-                    f"{saida['cor']} {saida['tamanho']}"
-                )
-
-        carrinho = CarrinhoVisitante(
-            id=884,
-            session_token_hash=hashlib.sha256(b'V-0884-temporario').hexdigest(),
-            pedido_id=pedido.id,
-            nome_cliente='Ana Carolina Oliveira Porto',
-            whatsapp='33988128478',
-            status='CONVERTIDO',
-            itens=pedido.itens,
-            valor_total=pedido.valor_total,
-            frete_estimado=0,
-            frete_tipo='Não selecionado',
-            criado_em=data_original,
-            ultima_atividade_cliente_em=data_original,
-            data_atualizacao=data_original,
+        pedido.itens = json.dumps(itens_recuperados, ensure_ascii=False)
+        pedido.valor_total = (
+            round(total_com_precos, 2)
+            if precos_encontrados == len(itens_recuperados)
+            else 353.50
         )
-        db.session.add(carrinho)
+        pedido.status = 'ABERTO'
+        pedido.data_pagamento = None
+        pedido.ultima_atividade_cliente_em = datetime.utcnow()
+        pedido.data_atualizacao = datetime.utcnow()
+
+        if carrinho:
+            carrinho.nome_cliente = 'Ana Carolina Oliveira Porto'
+            carrinho.whatsapp = '33988128478'
+            carrinho.status = 'CONVERTIDO'
+            carrinho.pedido_id = pedido.id
+            carrinho.itens = pedido.itens
+            carrinho.valor_total = pedido.valor_total
+            carrinho.data_atualizacao = datetime.utcnow()
+
         db.session.commit()
 
+        quantidade_final = sum(
+            int(item.get('quantidade') or 0)
+            for item in itens_recuperados
+        )
         aviso_html = ''.join(f'<li>{aviso}</li>' for aviso in avisos)
         if aviso_html:
             aviso_html = '<p>Avisos:</p><ul>' + aviso_html + '</ul>'
+
         return (
-            '<h1>Recuperação concluída</h1>'
-            '<p>Pedido #V-0884 recuperado com sucesso.</p>'
+            '<h1>Pedido #V-0884 restaurado</h1>'
+            f'<p>ID real: {pedido.id}</p>'
+            f'<p>Novo status: {pedido.status}</p>'
+            f'<p>Total de itens: {quantidade_final}</p>'
+            f'<p>Valor total: R$ {pedido.valor_total:.2f}</p>'
             f'{aviso_html}'
         ), 200
     except Exception:
         db.session.rollback()
-        current_app.logger.exception('Falha ao recuperar o pedido V-0884.')
-        return (
-            '<h1>Falha na recuperação</h1>'
-            '<p>Não foi possível recuperar o pedido.</p>'
-        ), 500
+        current_app.logger.exception('Falha ao atualizar o pedido V-0884 existente.')
+        return '<h1>Falha ao restaurar o pedido #V-0884</h1>', 500
 
 
 @main_bp.route('/admin/recuperar-1382', methods=['GET', 'POST'])
