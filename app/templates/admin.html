@@ -1900,6 +1900,7 @@
                                 <span>${quantidadePecas} peças</span>
                                 <strong>Parcial R$ ${Number(p.total || 0).toFixed(2).replace('.', ',')}</strong>
                             </div>
+                            <button type="button" class="order-card-manage" data-order-action="manage" data-pedido-id="${escaparHtml(p.pedido_id || p.id)}">Abrir gestão do pedido</button>
                         </div>`);
                     countsDashboard.ABERTO += 1;
                     return;
@@ -1937,7 +1938,7 @@
                         ${!incluirSelecao && p.status === 'ABERTO' && inatividadeCritica ? `<div class="order-card-inactivity-warning">Inativo há ${Number(p.minutos_inativo)} min · cancelamento automático aos 45 min</div>` : ''}
                         ${p.forma_pagamento === 'FORA_DO_SITE' ? '<span class="tag-status external-payment">Pago fora do site</span>' : ''}
                         <div class="order-card-contact">WhatsApp: ${p.whatsapp_url ? `<a href="${escaparHtml(p.whatsapp_url)}" target="_blank" rel="noopener noreferrer">${escaparHtml(p.whatsapp || 'Abrir conversa')}</a>` : escaparHtml(p.whatsapp || 'Não informado')}</div>
-                        <button type="button" class="order-card-manage" data-order-action="manage" data-pedido-id="${Number(p.id)}">Abrir gestão do pedido</button>
+                        <button type="button" class="order-card-manage" data-order-action="manage" data-pedido-id="${escaparHtml(p.pedido_id || p.registro || p.id)}">Abrir gestão do pedido</button>
                         <div class="order-card-expanded" hidden>${itensHtml}<div style="font-size: 11px; color: var(--text-muted);">Envio: ${escaparHtml(p.frete_tipo || 'Não selecionado')} · ${resumoFrete}</div>${p.observacao ? `<div style="margin-top: 6px; font-size: 11px;"><strong>Observação:</strong> ${escaparHtml(p.observacao)}</div>` : ''}</div>
                         <div class="k-card-footer">
                             <span>${p.itens.reduce((total, item) => total + item.quantidade, 0)} itens<br><small>Produtos: R$ ${Number(p.total || 0).toFixed(2).replace('.', ',')} · ${resumoFrete}</small></span>
@@ -2257,7 +2258,7 @@
             if (!botao) return;
 
             if (botao.dataset.orderAction === 'details') alternarDetalhesPedido(botao);
-            else if (botao.dataset.orderAction === 'manage') abrirModalPedido(Number(botao.dataset.pedidoId));
+            else if (botao.dataset.orderAction === 'manage') abrirModalPedido(botao.dataset.pedidoId);
         });
 
         document.addEventListener('change', evento => {
@@ -2651,13 +2652,29 @@
         }
 
         async function abrirModalPedido(id) {
-            const p = bancoDePedidos[id];
-            if(!p) return;
+            const chavePedido = String(id || '');
+            const p = bancoDePedidos[chavePedido] ||
+                bancoDePedidos[String(chavePedido).replace(/^visitante-/, '')] ||
+                Object.values(bancoDePedidos).find(pedido =>
+                    String(pedido?.pedido_id || '') === chavePedido ||
+                    String(pedido?.registro || '') === chavePedido ||
+                    String(pedido?.id || '') === chavePedido
+                );
+            if (!p) {
+                alert('Não foi possível abrir este registro. Ele não está mais disponível na esteira.');
+                return;
+            }
 
             if (!p.detalhes_carregados) {
                 try {
-                    const resposta = await fetch(`/api/admin/pedidos/${Number(id)}`);
-                    const detalhes = await resposta.json();
+                    const referencia = encodeURIComponent(p.pedido_id || p.id);
+                    const resposta = await fetch(`/api/admin/pedidos/${referencia}`);
+                    let detalhes;
+                    try {
+                        detalhes = await resposta.json();
+                    } catch (erroJson) {
+                        throw new Error('A resposta da gestão do pedido não pôde ser interpretada.');
+                    }
                     if (!resposta.ok || !Array.isArray(detalhes.itens) ||
                         detalhes.itens.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
                         throw new Error(detalhes.mensagem || 'Não foi possível carregar os detalhes do pedido.');
@@ -2697,7 +2714,8 @@
             document.getElementById('detalhe_status').innerText = p.status;
             document.getElementById('detalhe_pagamento_externo').hidden = p.forma_pagamento !== 'FORA_DO_SITE';
             
-            document.getElementById('modalPedidoDetalhes').dataset.pedidoId = p.id;
+            const idPedidoReal = p.pedido_id || (p.is_guest_cart ? null : p.id);
+            document.getElementById('modalPedidoDetalhes').dataset.pedidoId = idPedidoReal || '';
             const cartaoAguardandoDecisao =
                 p.forma_pagamento === 'CARTAO_WHATSAPP' && p.status === 'ABANDONADO';
             const finalizado = ['ENVIADO', 'CONCLUIDO', 'ABANDONADO', 'CANCELADO'].includes(p.status)
@@ -2708,7 +2726,8 @@
                 !['CANCELADO', 'EXPIRADO', 'ABANDONADO'].includes(p.status);
             document.getElementById('detalhe-excluir').hidden = p.status !== 'CONCLUIDO';
             document.getElementById('detalhe-acoes-pagamento').hidden =
-                !['ABERTO', 'PAGAMENTO', 'PENDENTE'].includes(p.status) && !cartaoAguardandoDecisao;
+                !idPedidoReal ||
+                (!['ABERTO', 'PAGAMENTO', 'PENDENTE'].includes(p.status) && !cartaoAguardandoDecisao);
             document.getElementById('detalhe-verificar-pagamento').hidden =
                 p.forma_pagamento !== 'MERCADO_PAGO'
                 || !p.payment_id
@@ -3148,6 +3167,10 @@
 
         async function confirmarPagamentoPedido(formaPagamento) {
             const id = Number(document.getElementById('modalPedidoDetalhes').dataset.pedidoId);
+            if (!Number.isInteger(id) || id <= 0) {
+                alert('Este carrinho ainda não possui um pedido registrado. Complete o cadastro do cliente antes de confirmar o pagamento.');
+                return;
+            }
             const pedido = bancoDePedidos[id];
             formaPagamento = formaPagamento || (
                 pedido?.forma_pagamento === 'CARTAO_WHATSAPP' ? 'CARTAO_WHATSAPP' : 'MERCADO_PAGO'

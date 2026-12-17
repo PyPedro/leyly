@@ -2287,6 +2287,7 @@ def api_admin_pedidos():
         resultado.append({
             'id': f'visitante-{carrinho_visitante.id}',
             'numero_pedido': referencia,
+            'pedido_id': carrinho_visitante.pedido_id,
             'is_guest_cart': True,
             'nome_cliente': carrinho_visitante.nome_cliente,
             'cliente': carrinho_visitante.nome_cliente or f'Pedido #{referencia}',
@@ -2325,20 +2326,43 @@ def api_admin_pedidos():
     return resposta
 
 
-@main_bp.route('/api/admin/pedidos/<int:pedido_id>')
+@main_bp.route('/api/admin/pedidos/<pedido_ref>')
 @role_required('admin', 'vendedora')
-def api_admin_detalhe_pedido(pedido_id):
-    pedido = Pedido.query.options(load_only(Pedido.id, Pedido.itens)).filter_by(
-        id=pedido_id,
-    ).first()
+def api_admin_detalhe_pedido(pedido_ref):
+    pedido = None
+    carrinho_visitante = None
+    pedido_ref = str(pedido_ref or '').strip()
+
+    if pedido_ref.startswith('visitante-'):
+        carrinho_id_texto = pedido_ref.removeprefix('visitante-')
+        if not carrinho_id_texto.isdigit():
+            return jsonify({"sucesso": False, "mensagem": "Referência de carrinho inválida."}), 400
+        carrinho_visitante = db.session.get(CarrinhoVisitante, int(carrinho_id_texto))
+        if carrinho_visitante is None:
+            return jsonify({"sucesso": False, "mensagem": "Carrinho não encontrado."}), 404
+        if carrinho_visitante.pedido_id:
+            pedido = db.session.get(Pedido, carrinho_visitante.pedido_id)
+    elif pedido_ref.isdigit():
+        pedido = Pedido.query.options(load_only(Pedido.id, Pedido.itens)).filter_by(
+            id=int(pedido_ref),
+        ).first()
+    else:
+        return jsonify({"sucesso": False, "mensagem": "Referência de pedido inválida."}), 400
+
     if pedido is None:
-        return jsonify({"sucesso": False, "mensagem": "Pedido não encontrado."}), 404
+        if carrinho_visitante is not None:
+            itens_json = carrinho_visitante.itens or '[]'
+        else:
+            return jsonify({"sucesso": False, "mensagem": "Pedido não encontrado."}), 404
+    else:
+        itens_json = pedido.itens or '[]'
+
     try:
-        itens = json.loads(pedido.itens or '[]')
+        itens = json.loads(itens_json)
     except (TypeError, json.JSONDecodeError):
         current_app.logger.exception(
             'Não foi possível carregar os detalhes do pedido %s.',
-            pedido_id,
+            pedido_ref,
         )
         return jsonify({
             "sucesso": False,
@@ -2349,7 +2373,12 @@ def api_admin_detalhe_pedido(pedido_id):
             "sucesso": False,
             "mensagem": "Os itens deste pedido estão em formato inválido.",
         }), 409
-    resposta = jsonify({"id": pedido.id, "itens": itens})
+    resposta = jsonify({
+        "sucesso": True,
+        "id": pedido.id if pedido is not None else carrinho_visitante.id,
+        "pedido_id": pedido.id if pedido is not None else carrinho_visitante.pedido_id,
+        "itens": itens,
+    })
     resposta.headers['Cache-Control'] = 'private, no-store'
     return resposta
 
