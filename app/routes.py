@@ -3667,38 +3667,39 @@ def admin_corrigir_precos_v0884():
         itens = []
 
     itens_atualizados = []
-    subtotal_itens = 0
-    total_existente = float(pedido.valor_total or pedido.valor_total_pix or 0)
+    itens_sem_preco = []
+    origem_preco = {}
 
     for item in itens:
         if not isinstance(item, dict):
             continue
 
-        quantidade = int(item.get('quantidade') or 0)
-        if quantidade < 0:
-            quantidade = 0
+        quantidade = max(0, int(item.get('quantidade') or 0))
+        preco_informado = item.get('preco_unitario')
+        if preco_informado is None:
+            preco_informado = item.get('preco')
+        try:
+            preco_informado = float(preco_informado or 0)
+        except (TypeError, ValueError):
+            preco_informado = 0
 
-        preco_atual = 0
         produto = None
         produto_id = item.get('id')
-
         if str(produto_id or '').isdigit():
             produto = db.session.get(Produto, int(produto_id))
 
-        referencia = str(
-            item.get('referencia') or item.get('codigo') or ''
-        ).strip()
+        referencia = str(item.get('referencia') or item.get('codigo') or '').strip()
         if produto is None and referencia:
             produto = Produto.query.filter(
-                db.func.lower(db.func.trim(Produto.codigo)) ==
-                referencia.casefold()
+                db.func.lower(db.func.trim(Produto.codigo)) == referencia.casefold()
             ).first()
 
-        if produto is not None:
-            tamanho_nome = str(item.get('tamanho') or '').strip()
-            tamanho_encontrado = None
-            cor_encontrada = item.get('cor')
+        preco_catalogo = 0
+        tamanho_nome = str(item.get('tamanho') or '').strip()
+        cor_encontrada = item.get('cor')
+        tamanho_encontrado = None
 
+        if produto is not None:
             candidatos = []
             for variante in variantes_do_produto(produto):
                 tamanho = next(
@@ -3715,7 +3716,19 @@ def admin_corrigir_precos_v0884():
             if len(candidatos) == 1:
                 variante, tamanho_encontrado = candidatos[0]
                 cor_encontrada = variante.get('cor') or cor_encontrada
-            elif not candidatos:
+            elif len(candidatos) > 1:
+                cor_item = chave_cor(cor_encontrada)
+                candidata = next(
+                    (
+                        par for par in candidatos
+                        if chave_cor(par[0].get('cor')) == cor_item
+                    ),
+                    None,
+                )
+                if candidata:
+                    variante, tamanho_encontrado = candidata
+                    cor_encontrada = variante.get('cor') or cor_encontrada
+            else:
                 tamanho_encontrado = next(
                     (
                         grade for grade in grade_do_produto(produto)
@@ -3731,140 +3744,93 @@ def admin_corrigir_precos_v0884():
                     or preco_tamanho(produto, tamanho_nome)
                     or float(produto.preco or 0)
                 )
+                if preco_base > 0:
+                    preco_catalogo = float(precos_para_venda(produto, preco_base).get('preco') or 0)
             else:
                 preco_base = preco_tamanho(produto, tamanho_nome) or float(produto.preco or 0)
-
-            if preco_base > 0:
-                precos = precos_para_venda(produto, preco_base)
-                preco_atual = float(precos.get('preco') or 0)
+                if preco_base > 0:
+                    preco_catalogo = float(precos_para_venda(produto, preco_base).get('preco') or 0)
 
             item['id'] = produto.id
             item['nome'] = produto.nome
             item['referencia'] = produto.codigo or referencia
             item['codigo'] = produto.codigo or referencia
             item['imagem'] = produto.imagem_url
+            if tamanho_encontrado:
+                item['tamanho'] = tamanho_encontrado.get('nome') or tamanho_nome
+
             if cor_encontrada and str(cor_encontrada).strip():
                 item['cor'] = cor_encontrada
 
-            tamanho_nome_final = (
-                tamanho_encontrado.get('nome')
-                if tamanho_encontrado
-                else tamanho_nome
-            )
-            if tamanho_nome_final:
-                item['tamanho'] = tamanho_nome_final
+        if preco_informado <= 0 and preco_catalogo > 0:
+            preco_informado = preco_catalogo
+            origem_preco[id(item)] = 'catálogo'
+        elif preco_informado <= 0:
+            itens_sem_preco.append(item)
+            origem_preco[id(item)] = 'pendente'
 
-        preco_informado = item.get('preco_unitario')
-        if preco_informado is None:
-            preco_informado = item.get('preco')
-
-        try:
-            preco_informado = float(preco_informado or 0)
-        except (TypeError, ValueError):
-            preco_informado = 0
-
-        if preco_informado <= 0 and preco_atual > 0:
-            item['preco_unitario'] = round(preco_atual, 2)
-            item['preco'] = round(preco_atual, 2)
-
-        preco_final = item.get('preco_unitario')
-        if preco_final is None:
-            preco_final = item.get('preco')
-
-        try:
-            preco_final = float(preco_final or 0)
-        except (TypeError, ValueError):
-            preco_final = 0
-
-        item['preco_unitario'] = round(preco_final, 2)
-        item['preco'] = round(preco_final, 2)
-        item['subtotal'] = round(preco_final * quantidade, 2)
-        subtotal_itens += round(preco_final * quantidade, 2)
+        item['preco_unitario'] = round(preco_informado, 2)
+        item['preco'] = round(preco_informado, 2)
+        item['subtotal'] = round(preco_informado * quantidade, 2)
         itens_atualizados.append(item)
 
-    if subtotal_itens <= 0 and total_existente > 0:
-        quantidade_total = sum(
-            int(item.get('quantidade') or 0)
+    subtotal_catalogo = round(
+        sum(
+            float(item.get('subtotal') or 0)
             for item in itens_atualizados
-        )
-        if quantidade_total > 0:
-            preco_fallback = round(total_existente / quantidade_total, 2)
-            subtotal_itens = 0
-            for item in itens_atualizados:
-                quantidade = int(item.get('quantidade') or 0)
-                item['preco_unitario'] = preco_fallback
-                item['preco'] = preco_fallback
-                item['subtotal'] = round(preco_fallback * quantidade, 2)
-                subtotal_itens += item['subtotal']
+            if origem_preco.get(id(item)) == 'catálogo'
+        ),
+        2,
+    )
+    subtotal_existente = round(
+        sum(
+            float(item.get('subtotal') or 0)
+            for item in itens_atualizados
+            if origem_preco.get(id(item)) not in {'pendente', 'catálogo'}
+        ),
+        2,
+    )
+    quantidade_pendente = sum(
+        int(item.get('quantidade') or 0)
+        for item in itens_sem_preco
+    )
 
-            diferenca_centavos = round(total_existente * 100) - round(subtotal_itens * 100)
-            if itens_atualizados and diferenca_centavos:
-                ultimo = itens_atualizados[-1]
-                preco_ultimo = float(ultimo.get('preco_unitario') or 0)
-                quantidade_ultimo = int(ultimo.get('quantidade') or 0)
-                if quantidade_ultimo > 0:
-                    novo_preco = round(
-                        preco_ultimo + diferenca_centavos / 100 / quantidade_ultimo,
-                        2,
-                    )
-                    ultimo['preco_unitario'] = novo_preco
-                    ultimo['preco'] = novo_preco
-                    ultimo['subtotal'] = round(novo_preco * quantidade_ultimo, 2)
-                    subtotal_itens = round(
-                        sum(float(item.get('subtotal') or 0) for item in itens_atualizados),
-                        2,
-                    )
+    residual = round(353.50 - subtotal_catalogo - subtotal_existente, 2)
+    if quantidade_pendente > 0 and residual > 0:
+        fallback_centavos = int(residual * 100)
+        base_centavos, resto_centavos = divmod(fallback_centavos, quantidade_pendente)
 
-    itens_sem_preco = [
-        item for item in itens_atualizados
-        if float(item.get('preco_unitario') or item.get('preco') or 0) <= 0
-        and int(item.get('quantidade') or 0) > 0
-    ]
-    if itens_sem_preco and total_existente > subtotal_itens:
-        quantidade_sem_preco = sum(
-            int(item.get('quantidade') or 0)
-            for item in itens_sem_preco
-        )
-        residual = round(total_existente - subtotal_itens, 2)
-        if quantidade_sem_preco > 0 and residual > 0:
-            preco_residual = round(residual / quantidade_sem_preco, 2)
-            subtotal_residual = 0
-            for item in itens_sem_preco:
-                quantidade = int(item.get('quantidade') or 0)
-                item['preco_unitario'] = preco_residual
-                item['preco'] = preco_residual
-                item['subtotal'] = round(preco_residual * quantidade, 2)
-                subtotal_residual += item['subtotal']
+        unidade_fallback = 0
+        for item in itens_sem_preco:
+            quantidade = int(item.get('quantidade') or 0)
+            acrescimo = 1 if unidade_fallback < resto_centavos else 0
+            preco_unitario = (base_centavos + acrescimo) / 100
+            item['preco_unitario'] = round(preco_unitario, 2)
+            item['preco'] = round(preco_unitario, 2)
+            item['subtotal'] = round(preco_unitario * quantidade, 2)
+            unidade_fallback += quantidade
+            origem_preco[id(item)] = 'fallback R$ 353,50'
 
-            diferenca = round((residual - subtotal_residual) * 100)
-            if itens_sem_preco and diferenca:
-                ultimo = itens_sem_preco[-1]
-                quantidade = int(ultimo.get('quantidade') or 0)
-                if quantidade > 0:
-                    novo_preco = round(
-                        float(ultimo['preco_unitario']) + diferenca / 100 / quantidade,
-                        2,
-                    )
-                    ultimo['preco_unitario'] = novo_preco
-                    ultimo['preco'] = novo_preco
-                    ultimo['subtotal'] = round(novo_preco * quantidade, 2)
-
-            subtotal_itens = round(
-                sum(float(item.get('subtotal') or 0) for item in itens_atualizados),
-                2,
-            )
+    elif quantidade_pendente > 0:
+        for item in itens_sem_preco:
+            item['preco_unitario'] = 0
+            item['preco'] = 0
+            item['subtotal'] = 0
+            origem_preco[id(item)] = 'sem preço no catálogo'
 
     pedido.itens = json.dumps(itens_atualizados, ensure_ascii=False)
 
-    frete_existente = float(pedido.frete_estimado or 0)
-    pedido.valor_total = round(subtotal_itens, 2)
+    subtotal_total = round(
+        sum(float(item.get('subtotal') or 0) for item in itens_atualizados),
+        2,
+    )
+    pedido.valor_total = subtotal_total
+    pedido.data_atualizacao = datetime.utcnow()
 
     if carrinho:
         carrinho.itens = pedido.itens
-        carrinho.valor_total = pedido.valor_total
+        carrinho.valor_total = subtotal_total
         carrinho.data_atualizacao = datetime.utcnow()
-
-    pedido.data_atualizacao = datetime.utcnow()
 
     try:
         db.session.commit()
@@ -3874,24 +3840,34 @@ def admin_corrigir_precos_v0884():
         return '<h1>Falha ao corrigir os preços do pedido #V-0884</h1>', 500
 
     linhas = []
+    itens_zero = []
     for item in itens_atualizados:
+        preco = float(item.get('preco_unitario') or item.get('preco') or 0)
+        subtotal = float(item.get('subtotal') or 0)
+        origem = origem_preco.get(id(item), 'não alterado')
         linhas.append(
             '<li>'
             f"{item.get('quantidade') or 0}x {item.get('nome') or 'Produto'}"
             f" · REF {item.get('referencia') or item.get('codigo') or '-'}"
-            f" · {item.get('tamanho') or 'Não informado'}"
-            f" · R$ {float(item.get('preco_unitario') or 0):.2f}"
-            f" · Subtotal R$ {float(item.get('subtotal') or 0):.2f}"
+            f" · Cor {item.get('cor') or 'Não informado'}"
+            f" · Tam. {item.get('tamanho') or 'Não informado'}"
+            f" · R$ {preco:.2f}"
+            f" · Subtotal R$ {subtotal:.2f}"
+            f" · Origem: {origem}"
             '</li>'
         )
+        if preco <= 0:
+            itens_zero.append(item)
 
+    frete_existente = float(pedido.frete_estimado or 0)
     return (
         '<h1>Preços corrigidos - Pedido #V-0884</h1>'
         f'<p>ID real: {pedido.id}</p>'
         '<ul>' + ''.join(linhas) + '</ul>'
-        f'<p>Subtotal: R$ {pedido.valor_total:.2f}</p>'
+        f'<p>Subtotal atualizado: R$ {subtotal_total:.2f}</p>'
         f'<p>Frete existente: R$ {frete_existente:.2f}</p>'
-        f'<p>Total do pedido: R$ {pedido.valor_total + frete_existente:.2f}</p>'
+        f'<p>Total do pedido: R$ {subtotal_total + frete_existente:.2f}</p>'
+        f'<p>Itens que permaneceram com R$ 0,00: {len(itens_zero)}</p>'
     ), 200
 
 
