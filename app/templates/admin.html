@@ -344,6 +344,7 @@
         .stock-product-heading { min-width: 0; }
         .stock-product-name { display: block; overflow: hidden; color: var(--text-main); font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
         .stock-product-meta { display: block; margin-top: 3px; color: var(--text-muted); font-size: 10px; }
+        .stock-product-sale-price { color: var(--text-main); font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
         .stock-product-desktop-meta { display: none; }
         .stock-product-chevron { width: 18px; height: 18px; color: var(--text-muted); transition: transform .18s ease; }
         .stock-product[open] .stock-product-chevron { transform: rotate(180deg); }
@@ -3334,6 +3335,30 @@
             ), 0);
         }
 
+        function precoVendaProdutoEstoque(produto) {
+            const precoMinimo = Number(produto.preco_minimo);
+            if (Number.isFinite(precoMinimo) && precoMinimo > 0) return precoMinimo;
+
+            const precosVariacoes = (produto.variantes || []).flatMap(variante =>
+                (variante.tamanhos || []).map(tamanho => Number(tamanho.preco))
+            ).filter(preco => Number.isFinite(preco) && preco > 0);
+            if (precosVariacoes.length) return Math.min(...precosVariacoes);
+
+            const precoBase = Number(produto.preco);
+            return Number.isFinite(precoBase) && precoBase > 0 ? precoBase : 0;
+        }
+
+        function formatarPrecoVendaEstoque(produto) {
+            const preco = precoVendaProdutoEstoque(produto);
+            if (!preco) return 'Preço pendente';
+            return new Intl.NumberFormat('pt-BR', {
+                style: 'currency',
+                currency: 'BRL',
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+            }).format(preco);
+        }
+
         function renderizarProdutoEstoque(produto) {
             const variantes = produto.variantes || [];
             const termoBusca = escaparHtml(`${produto.codigo || ''} ${produto.nome || ''}`.trim());
@@ -3373,7 +3398,7 @@
                         </span>
                         <span class="stock-product-heading">
                             <span class="stock-product-name">${escaparHtml(produto.nome)}${produto.ativo ? '' : ' · Inativo'}</span>
-                            <span class="stock-product-meta">${resumo}</span>
+                            <span class="stock-product-meta">${resumo} · <span class="stock-product-sale-price">${escaparHtml(formatarPrecoVendaEstoque(produto))}</span></span>
                             ${discountBadge}
                         </span>
                         <span class="stock-product-meta stock-product-desktop-meta">Ver estoque</span>
