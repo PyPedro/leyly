@@ -138,6 +138,69 @@ def test_edicao_de_pedido_grava_o_preco_com_acrescimo_em_itens_adicionados(recov
         assert {item['tamanho']: item['preco'] for item in itens} == {'P': 32.32, 'M': 32.32}
         assert all(item['referencia'] == 'REF-32' for item in itens)
 
+
+@pytest.mark.parametrize('status', ['CANCELADO', 'EXPIRADO', 'ABANDONADO'])
+def test_pedidos_recuperaveis_podem_substituir_itens_sem_alterar_estoque(recovery_app, status):
+    app, (admin_id, usuario_id, produto_id) = recovery_app
+    with app.app_context():
+        pedido = _novo_pedido(usuario_id, produto_id, 5, status=status)
+        db.session.add(pedido)
+        db.session.commit()
+        pedido_id = pedido.id
+
+    with app.test_client() as client:
+        _login_vendedora(client, admin_id)
+        resposta = client.post('/api/admin/pedidos/editar', json={
+            'id': pedido_id,
+            'itens': [
+                {'id': produto_id, 'cor': 'Preto', 'tamanho': 'M', 'quantidade': 1},
+            ],
+        })
+
+    assert resposta.status_code == 200
+    with app.app_context():
+        pedido_salvo = db.session.get(Pedido, pedido_id)
+        assert json.loads(pedido_salvo.itens)[0]['tamanho'] == 'M'
+        produto = db.session.get(Produto, produto_id)
+        tamanhos = json.loads(produto.variantes)[0]['tamanhos']
+        assert [tamanho['estoque'] for tamanho in tamanhos] == [10, 10]
+
+
+def test_recuperacao_aplica_substituicao_da_tela_antes_de_reservar(recovery_app):
+    app, (admin_id, usuario_id, produto_id) = recovery_app
+    with app.app_context():
+        pedido = _novo_pedido(usuario_id, produto_id, 5, status='CANCELADO')
+        db.session.add(pedido)
+        db.session.commit()
+        pedido_id = pedido.id
+        produto = db.session.get(Produto, produto_id)
+        variantes = json.loads(produto.variantes)
+        variantes[0]['tamanhos'][0]['estoque'] = 0
+        variantes[0]['tamanhos'][1]['estoque'] = 3
+        produto.variantes = json.dumps(variantes)
+        db.session.commit()
+
+    with app.test_client() as client:
+        _login_vendedora(client, admin_id)
+        resposta = client.post(f'/admin/pedido/{pedido_id}/recuperar', json={
+            'itens': [
+                {'id': produto_id, 'cor': 'Preto', 'tamanho': 'M', 'quantidade': 1},
+            ],
+        })
+
+    assert resposta.status_code == 200
+    dados = resposta.get_json()
+    assert dados['status'] == 'PAGAMENTO'
+    assert dados['itens'][0]['tamanho'] == 'M'
+    with app.app_context():
+        pedido_salvo = db.session.get(Pedido, pedido_id)
+        assert pedido_salvo.status == 'PAGAMENTO'
+        assert json.loads(pedido_salvo.itens)[0]['tamanho'] == 'M'
+        produto_salvo = db.session.get(Produto, produto_id)
+        tamanhos = json.loads(produto_salvo.variantes)[0]['tamanhos']
+        assert tamanhos[0]['estoque'] == 0
+        assert tamanhos[1]['estoque'] == 2
+
 def test_sync_do_carrinho_ignora_preco_do_navegador_e_grava_preco_final(recovery_app):
     app, (_, usuario_id, produto_id) = recovery_app
     with app.app_context():

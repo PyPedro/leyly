@@ -3134,8 +3134,8 @@ def api_admin_editar_pedido():
     pedido = db.session.get(Pedido, dados.get('id'))
     if not pedido:
         return jsonify({"sucesso": False, "mensagem": "Pedido não encontrado."}), 404
-    pedido_cancelado = pedido.status == 'CANCELADO'
-    if pedido.status not in STATUS_PEDIDO_EDITAVEIS and not pedido_cancelado:
+    pedido_recuperavel = pedido.status in {'CANCELADO', 'EXPIRADO', 'ABANDONADO'}
+    if pedido.status not in STATUS_PEDIDO_EDITAVEIS and not pedido_recuperavel:
         return jsonify({"sucesso": False, "mensagem": "Este pedido não pode mais ser editado."}), 409
 
     endereco = dados.get('endereco', pedido.endereco or '')
@@ -3347,11 +3347,11 @@ def api_admin_editar_pedido():
     if pedido.status in {'PAGO', 'SEPARACAO'} and subtotal_novo < VALOR_MINIMO_ATACADO and not pedido.usuario.pedido_sem_minimo:
         return jsonify({"sucesso": False, "mensagem": f"O pedido confirmado não pode ficar abaixo do mínimo de R$ {VALOR_MINIMO_ATACADO:,.2f}."}), 409
     for alteracao in alteracoes_estoque.values():
-        if not pedido_cancelado and alteracao['delta'] > alteracao['estoque']:
+        if not pedido_recuperavel and alteracao['delta'] > alteracao['estoque']:
             return jsonify({"sucesso": False, "mensagem": f"Estoque insuficiente para {alteracao['produto'].nome} ({alteracao['cor'] or 'Cor não definida'}, {alteracao['tamanho']}). Disponível: {alteracao['estoque']}."}), 409
 
     try:
-        if not pedido_cancelado:
+        if not pedido_recuperavel:
             for alteracao in alteracoes_estoque.values():
                 atualizar_estoque_variante(
                     alteracao['produto'],
@@ -3386,6 +3386,8 @@ def api_admin_editar_pedido():
 
     return jsonify({
         "sucesso": True,
+        "itens": itens_novos,
+        "subtotal": subtotal_novo,
         "total": pedido.valor_total,
         "total_pedido": total_pedido,
     })
@@ -3482,6 +3484,78 @@ def admin_recuperar_pedido_pago(id):
             "success": False,
             "mensagem": "Este pedido já possui pagamento confirmado e não pode ser recuperado.",
         }), 409
+
+    dados = request.get_json(silent=True) or {}
+    if 'itens' in dados:
+        itens_override = dados.get('itens')
+        if not isinstance(itens_override, list) or not itens_override:
+            return jsonify({"success": False, "mensagem": "Mantenha ao menos um item no pedido."}), 400
+
+        itens_normalizados = []
+        saidas_override = {}
+        for item in itens_override:
+            if not isinstance(item, dict):
+                return jsonify({"success": False, "mensagem": "Um item enviado para recuperação é inválido."}), 400
+            try:
+                produto_id = int(item.get('id'))
+                quantidade = int(item.get('quantidade') or 0)
+            except (TypeError, ValueError):
+                return jsonify({"success": False, "mensagem": "Há um produto ou quantidade inválida no pedido."}), 400
+            tamanho = str(item.get('tamanho') or '').strip()
+            cor = item.get('cor')
+            if produto_id <= 0 or quantidade <= 0 or not tamanho:
+                return jsonify({"success": False, "mensagem": "Selecione produtos, cores e tamanhos válidos."}), 400
+
+            produto = db.session.get(Produto, produto_id)
+            if not produto or not produto.ativo:
+                return jsonify({"success": False, "mensagem": f"O produto '{item.get('nome', 'selecionado')}' está indisponível."}), 409
+            variante = next((
+                variante for variante in variantes_do_produto(produto)
+                if chave_cor(variante.get('cor')) == chave_cor(cor)
+            ), None)
+            tamanho_configurado = next((
+                tamanho_configurado for tamanho_configurado in (variante or {}).get('tamanhos', [])
+                if str(tamanho_configurado.get('nome') or '').casefold() == tamanho.casefold()
+            ), None)
+            if not tamanho_configurado:
+                return jsonify({
+                    "success": False,
+                    "mensagem": f"A variação {produto.nome} ({cor or 'Cor não definida'}, {tamanho}) não está mais disponível.",
+                }), 409
+
+            chave = (produto_id, chave_cor(variante.get('cor')), tamanho_configurado['nome'].casefold())
+            entrada = saidas_override.setdefault(chave, {
+                'produto': produto,
+                'cor': variante.get('cor'),
+                'tamanho': tamanho_configurado['nome'],
+                'quantidade': 0,
+            })
+            entrada['quantidade'] += quantidade
+
+        for entrada in saidas_override.values():
+            produto = entrada['produto']
+            tamanho_configurado = next(
+                tamanho for tamanho in next(
+                    variante for variante in variantes_do_produto(produto)
+                    if chave_cor(variante.get('cor')) == chave_cor(entrada['cor'])
+                ).get('tamanhos', [])
+                if str(tamanho.get('nome') or '').casefold() == entrada['tamanho'].casefold()
+            )
+            itens_normalizados.append({
+                'id': produto.id,
+                'nome': produto.nome,
+                'cor': entrada['cor'],
+                'tamanho': entrada['tamanho'],
+                **precos_para_venda(produto, tamanho_configurado.get('preco') or produto.preco),
+                'imagem': produto.imagem_url,
+                'codigo': produto.codigo or '-',
+                'referencia': produto.codigo or '-',
+                'quantidade': entrada['quantidade'],
+            })
+
+        pedido.itens = json.dumps(itens_normalizados, ensure_ascii=False)
+        recalcular_total_pedido(pedido)
+        pedido.data_atualizacao = datetime.utcnow()
 
     if pedido.status in {'ABERTO', 'PAGAMENTO', 'PENDENTE'}:
         pedido.status = 'PAGAMENTO'
@@ -3630,6 +3704,11 @@ def admin_recuperar_pedido_pago(id):
         "success": True,
         "warnings": [],
         "itens_recuperados": len(saidas_por_variacao),
+        "pedido_id": pedido.id,
+        "status": pedido.status,
+        "itens": json.loads(pedido.itens or '[]'),
+        "subtotal": recalcular_total_pedido(pedido)[0],
+        "total_pedido": recalcular_total_pedido(pedido)[1],
     })
 
 

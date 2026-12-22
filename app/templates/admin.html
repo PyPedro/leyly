@@ -2719,9 +2719,9 @@
             document.getElementById('modalPedidoDetalhes').dataset.pedidoId = idPedidoReal || '';
             const cartaoAguardandoDecisao =
                 p.forma_pagamento === 'CARTAO_WHATSAPP' && p.status === 'ABANDONADO';
-            const finalizado = ['ENVIADO', 'CONCLUIDO', 'ABANDONADO', 'CANCELADO'].includes(p.status)
+            const finalizado = ['ENVIADO', 'CONCLUIDO', 'CANCELADO'].includes(p.status)
                 && !cartaoAguardandoDecisao;
-            document.getElementById('detalhe-editar').hidden = ['ENVIADO', 'CONCLUIDO', 'ABANDONADO'].includes(p.status);
+            document.getElementById('detalhe-editar').hidden = ['ENVIADO', 'CONCLUIDO'].includes(p.status);
             document.getElementById('detalhe-cancelar').hidden = finalizado;
             document.getElementById('detalhe-recuperar').hidden =
                 !['CANCELADO', 'EXPIRADO', 'ABANDONADO'].includes(p.status);
@@ -2763,7 +2763,7 @@
         async function abrirEdicaoPedido() {
             const id = Number(document.getElementById('modalPedidoDetalhes').dataset.pedidoId);
             const pedido = bancoDePedidos[id];
-            if (!pedido || ['ENVIADO', 'CONCLUIDO', 'ABANDONADO'].includes(pedido.status)) return;
+            if (!pedido || ['ENVIADO', 'CONCLUIDO'].includes(pedido.status)) return;
             modoPedidoModal = 'editar';
             document.getElementById('editar-pedido-titulo').innerHTML = 'Editar pedido #<span id="editar-pedido-id"></span>';
             document.getElementById('editar-pedido-id').textContent = pedido.id;
@@ -2777,6 +2777,8 @@
             document.getElementById('editar-pedido-itens-colados').value = '';
             document.getElementById('editar-pedido-aviso').textContent = pedido.status === 'CANCELADO'
                 ? 'Pedido cancelado: alterações nos itens não reservam nem alteram o estoque. Ao recuperar, o estoque será verificado novamente.'
+                : ['EXPIRADO', 'ABANDONADO'].includes(pedido.status)
+                ? 'Pedido recuperável: remova ou substitua itens sem estoque. Ao salvar, o estoque só será reservado na recuperação.'
                 : ['PAGO', 'SEPARACAO'].includes(pedido.status)
                 ? 'Ajustes no estoque são aplicados ao salvar. Alterações de valor não são cobradas nem estornadas automaticamente.'
                 : 'Ajustes no estoque são aplicados ao salvar as alterações.';
@@ -2819,13 +2821,46 @@
         }
 
         function renderizarItensEdicaoPedido() {
-            document.getElementById('editar-pedido-itens').innerHTML = itensEdicaoPedido.map((item, indice) => `
-                <div class="order-edit-item">
-                    <span>${escaparHtml(item.nome)} · REF ${escaparHtml(item.referencia || item.codigo || '-')} · ${escaparHtml(item.cor || 'Cor não definida')} · ${escaparHtml(item.tamanho)} — R$ ${Number(item.preco).toFixed(2).replace('.', ',')}</span>
-                    <label>Qtd.<input type="number" min="0" step="1" value="${Number(item.quantidade) || 0}" data-quantidade-indice="${indice}" aria-label="Quantidade de ${escaparHtml(item.nome)}"></label>
-                    <button type="button" class="btn-primary btn-outline" onclick="removerItemEdicaoPedido(${indice})" aria-label="Remover ${escaparHtml(item.nome)}">Remover</button>
-                </div>
-            `).join('');
+            let subtotal = 0;
+            document.getElementById('editar-pedido-itens').innerHTML = itensEdicaoPedido.map((item, indice) => {
+                const quantidade = Number(item.quantidade) || 0;
+                const preco = Number(item.preco) || 0;
+                subtotal += quantidade * preco;
+                const produto = bancoDeProdutos[Number(item.id)];
+                const variante = produto?.variantes?.find(valor =>
+                    String(valor.cor_nome || valor.cor || '').trim().toLocaleLowerCase('pt-BR') ===
+                    String(item.cor || '').trim().toLocaleLowerCase('pt-BR')
+                );
+                const tamanho = variante?.tamanhos?.find(valor =>
+                    String(valor.nome).trim().toLocaleLowerCase('pt-BR') ===
+                    String(item.tamanho).trim().toLocaleLowerCase('pt-BR')
+                );
+                const disponivel = tamanho ? Number(tamanho.estoque) || 0 : null;
+                const semEstoque = disponivel !== null && disponivel < quantidade;
+                const avisoEstoque = semEstoque
+                    ? `<small style="color: var(--danger);">Indisponível no estoque atual: solicitado ${quantidade}, disponível ${disponivel}. Remova ou substitua este item.</small>`
+                    : '';
+                return `
+                    <div class="order-edit-item">
+                        <span>${escaparHtml(item.nome)} · REF ${escaparHtml(item.referencia || item.codigo || '-')} · ${escaparHtml(item.cor || 'Cor não definida')} · ${escaparHtml(item.tamanho)} — R$ ${preco.toFixed(2).replace('.', ',')}</span>
+                        ${avisoEstoque}
+                        <label>Qtd.<input type="number" min="0" step="1" value="${quantidade}" data-quantidade-indice="${indice}" aria-label="Quantidade de ${escaparHtml(item.nome)}" oninput="atualizarTotalItensEdicaoPedido()"></label>
+                        <button type="button" class="btn-primary btn-outline" onclick="removerItemEdicaoPedido(${indice})" aria-label="Remover ${escaparHtml(item.nome)}">Remover</button>
+                    </div>
+                `;
+            }).join('');
+            atualizarTotalItensEdicaoPedido(subtotal);
+        }
+
+        function atualizarTotalItensEdicaoPedido(subtotalInformado) {
+            const subtotal = Number.isFinite(subtotalInformado)
+                ? subtotalInformado
+                : itensEdicaoPedido.reduce((total, item, indice) => {
+                    const quantidade = Number(document.querySelector(`[data-quantidade-indice="${indice}"]`)?.value) || 0;
+                    return total + quantidade * (Number(item.preco) || 0);
+                }, 0);
+            const feedback = document.getElementById('editar-pedido-itens-feedback');
+            feedback.textContent = `Subtotal atualizado: R$ ${subtotal.toFixed(2).replace('.', ',')}.`;
         }
 
         function atualizarVariantesItemEdicao() {
@@ -3021,10 +3056,21 @@
                 const dados = await resposta.json();
                 if (!resposta.ok || !dados.sucesso) throw new Error(dados.mensagem || 'Não foi possível salvar o pedido.');
                 document.getElementById('modalEditarPedido').style.display = 'none';
+                if (!criarPedido) {
+                    const pedido = bancoDePedidos[id];
+                    if (pedido && Array.isArray(dados.itens)) {
+                        pedido.itens = dados.itens;
+                        pedido.total = Number(dados.subtotal ?? dados.total) || 0;
+                        pedido.total_pedido = Number(dados.total_pedido ?? dados.total) || 0;
+                        pedido.detalhes_carregados = true;
+                        bancoDePedidos[id] = pedido;
+                    }
+                }
                 carregarPainelUnificado();
                 alert(criarPedido
                     ? `Pedido emitido. Total: R$ ${Number(dados.total_pedido ?? dados.total).toFixed(2).replace('.', ',')}.`
                     : `Pedido atualizado. Novo total: R$ ${Number(dados.total_pedido ?? dados.total).toFixed(2).replace('.', ',')}.`);
+                if (!criarPedido) abrirModalPedido(id);
             } catch (erro) {
                 alert(erro.message || 'Erro de comunicação ao editar o pedido.');
             }
