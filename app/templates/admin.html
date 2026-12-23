@@ -2715,7 +2715,7 @@
             document.getElementById('detalhe_status').innerText = p.status;
             document.getElementById('detalhe_pagamento_externo').hidden = p.forma_pagamento !== 'FORA_DO_SITE';
             
-            const idPedidoReal = p.pedido_id || (p.is_guest_cart ? null : p.id);
+            const idPedidoReal = p.pedido_id || p.id;
             document.getElementById('modalPedidoDetalhes').dataset.pedidoId = idPedidoReal || '';
             const cartaoAguardandoDecisao =
                 p.forma_pagamento === 'CARTAO_WHATSAPP' && p.status === 'ABANDONADO';
@@ -3048,11 +3048,19 @@
                     corpo.status_pagamento = document.getElementById('editar-pedido-status-pagamento').value;
                     delete corpo.id;
                 }
-                const resposta = await fetch(criarPedido ? '/api/admin/pedidos/criar' : '/api/admin/pedidos/editar', {
+                const controlador = new AbortController();
+                const limiteTimeout = window.setTimeout(() => controlador.abort(), 120000);
+                let resposta;
+                try {
+                    resposta = await fetch(criarPedido ? '/api/admin/pedidos/criar' : '/api/admin/pedidos/editar', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(corpo),
-                });
+                    signal: controlador.signal,
+                    });
+                } finally {
+                    window.clearTimeout(limiteTimeout);
+                }
                 const dados = await resposta.json();
                 if (!resposta.ok || !dados.sucesso) throw new Error(dados.mensagem || 'Não foi possível salvar o pedido.');
                 document.getElementById('modalEditarPedido').style.display = 'none';
@@ -3213,9 +3221,9 @@
         }
 
         async function confirmarPagamentoPedido(formaPagamento) {
-            const id = Number(document.getElementById('modalPedidoDetalhes').dataset.pedidoId);
-            if (!Number.isInteger(id) || id <= 0) {
-                alert('Este carrinho ainda não possui um pedido registrado. Complete o cadastro do cliente antes de confirmar o pagamento.');
+            const id = String(document.getElementById('modalPedidoDetalhes').dataset.pedidoId || '').trim();
+            if (!id) {
+                alert('Selecione um pedido ou carrinho válido antes de confirmar o pagamento.');
                 return;
             }
             const pedido = bancoDePedidos[id];

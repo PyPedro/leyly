@@ -860,6 +860,8 @@ body {
     width: min(100%, 420px);
     height: 100vh;
     height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
     background: #ffffff;
     z-index: 999;
     box-shadow: -5px 0 25px rgba(0,0,0,0.1);
@@ -999,13 +1001,17 @@ body {
 
 .cart-footer {
     display: flex;
-    flex: 1 1 50%;
+    flex: 0 0 auto;
     flex-direction: column;
     min-height: 0;
+    max-height: 52dvh;
     overflow: hidden;
     background: #fff;
     border-top: 1px solid var(--border-color);
     box-shadow: 0 -8px 22px rgba(35, 22, 42, 0.06);
+    position: sticky;
+    bottom: 0;
+    z-index: 20;
 }
 
 .cart-footer[hidden] {
@@ -1016,9 +1022,11 @@ body {
     width: 100%;
     flex: 1 1 auto;
     min-height: 0;
+    max-height: calc(52dvh - 76px);
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 12px 20px 112px;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 20px 12px;
 }
 
 .shipping-method-label {
@@ -1054,6 +1062,10 @@ body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     flex-shrink: 0;
+    position: sticky;
+    bottom: 0;
+    z-index: 30;
+    background: #fff;
     padding: 10px 20px calc(10px + env(safe-area-inset-bottom));
 }
 
@@ -2599,13 +2611,14 @@ body.has-open-store-sheet {
     }
 
     .cart-footer {
-        flex: 0 1 55%;
-        max-height: 55%;
+        flex: 0 0 auto;
+        max-height: 58dvh;
         padding: 0;
     }
 
     .cart-checkout-content {
-        padding: 10px 16px calc(7rem + env(safe-area-inset-bottom, 0px));
+        max-height: calc(58dvh - 76px - env(safe-area-inset-bottom, 0px));
+        padding: 10px 16px 12px;
         min-height: 0;
         overflow-y: auto;
         overscroll-behavior: contain;
@@ -2615,7 +2628,7 @@ body.has-open-store-sheet {
     .cart-actions {
         position: sticky;
         bottom: 0;
-        z-index: 2;
+        z-index: 30;
         flex: 0 0 auto;
         background: #fff;
         box-shadow: 0 -6px 16px rgba(35, 22, 42, .08);

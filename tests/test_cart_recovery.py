@@ -166,6 +166,94 @@ def test_pedidos_recuperaveis_podem_substituir_itens_sem_alterar_estoque(recover
         assert [tamanho['estoque'] for tamanho in tamanhos] == [10, 10]
 
 
+def test_confirmacao_fora_do_site_converte_carrinho_visitante_em_pedido(recovery_app):
+    app, (admin_id, _, produto_id) = recovery_app
+    item = {
+        'id': produto_id,
+        'nome': 'Produto de recuperação',
+        'referencia': 'REF-32',
+        'tamanho': 'P',
+        'cor': 'Preto',
+        'preco': 32.32,
+        'quantidade': 10,
+    }
+    with app.app_context():
+        carrinho = CarrinhoVisitante(
+            session_token_hash='hash-confirmacao-carrinho-grande',
+            nome_cliente='Gleicielle Reis',
+            whatsapp='81999999999',
+            status='ABERTO',
+            itens=json.dumps([item]),
+            valor_total=323.20,
+            frete_tipo='Não selecionado',
+            frete_estimado=0,
+        )
+        db.session.add(carrinho)
+        usuario = Usuario.query.first()
+        usuario.pedido_sem_minimo = True
+        db.session.commit()
+        carrinho_id = carrinho.id
+
+    with app.test_client() as client:
+        _login_vendedora(client, admin_id)
+        resposta = client.post('/api/admin/pedidos/confirmar-pagamento', json={
+            'id': f'visitante-{carrinho_id}',
+            'forma_pagamento': 'FORA_DO_SITE',
+        })
+        repetida = client.post('/api/admin/pedidos/confirmar-pagamento', json={
+            'id': f'visitante-{carrinho_id}',
+            'forma_pagamento': 'FORA_DO_SITE',
+        })
+
+    assert resposta.status_code == 200
+    assert resposta.get_json()['pedido_id'] > 0
+    assert repetida.status_code == 200
+    assert repetida.get_json()['ja_confirmado'] is True
+    with app.app_context():
+        carrinho_salvo = db.session.get(CarrinhoVisitante, carrinho_id)
+        pedido = db.session.get(Pedido, carrinho_salvo.pedido_id)
+        assert carrinho_salvo.status == 'CONVERTIDO'
+        assert pedido.status == 'PAGO'
+        assert pedido.forma_pagamento == 'FORA_DO_SITE'
+        assert len(json.loads(pedido.itens)) == 1
+        produto = db.session.get(Produto, produto_id)
+        assert json.loads(produto.variantes)[0]['tamanhos'][0]['estoque'] == 0
+
+
+def test_confirmacao_visitante_informa_campo_obrigatorio_faltante(recovery_app):
+    app, (admin_id, _, produto_id) = recovery_app
+    item = {
+        'id': produto_id,
+        'nome': 'Produto de recuperação',
+        'tamanho': 'P',
+        'cor': 'Preto',
+        'preco': 32.32,
+        'quantidade': 1,
+    }
+    with app.app_context():
+        carrinho = CarrinhoVisitante(
+            session_token_hash='hash-confirmacao-sem-dados',
+            nome_cliente='',
+            whatsapp='',
+            status='ABERTO',
+            itens=json.dumps([item]),
+            valor_total=32.32,
+        )
+        db.session.add(carrinho)
+        db.session.commit()
+        carrinho_id = carrinho.id
+
+    with app.test_client() as client:
+        _login_vendedora(client, admin_id)
+        resposta = client.post('/api/admin/pedidos/confirmar-pagamento', json={
+            'id': f'visitante-{carrinho_id}',
+            'forma_pagamento': 'FORA_DO_SITE',
+        })
+
+    assert resposta.status_code == 400
+    assert 'nome do cliente' in resposta.get_json()['mensagem'].lower()
+
+
 def test_recuperacao_aplica_substituicao_da_tela_antes_de_reservar(recovery_app):
     app, (admin_id, usuario_id, produto_id) = recovery_app
     with app.app_context():

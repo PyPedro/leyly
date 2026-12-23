@@ -2791,10 +2791,103 @@ def api_admin_confirmar_pagamento_pedido():
         return jsonify({"sucesso": False, "mensagem": "Não autorizado."}), 403
 
     dados = request.get_json(silent=True) or {}
-    pedido = db.session.get(Pedido, dados.get('id'))
+    pedido_ref = str(dados.get('id') or '').strip()
     forma_pagamento = str(dados.get('forma_pagamento') or '').upper()
-    if not pedido:
+    pedido = None
+    carrinho_visitante = None
+
+    if forma_pagamento not in {'MERCADO_PAGO', 'FORA_DO_SITE', 'CARTAO_WHATSAPP'}:
+        return jsonify({"sucesso": False, "mensagem": "Selecione uma forma de pagamento válida."}), 400
+
+    if pedido_ref.startswith('visitante-'):
+        carrinho_id_texto = pedido_ref.removeprefix('visitante-')
+        if not carrinho_id_texto.isdigit():
+            return jsonify({"sucesso": False, "mensagem": "A referência do carrinho é inválida."}), 400
+        carrinho_visitante = db.session.get(CarrinhoVisitante, int(carrinho_id_texto))
+        if not carrinho_visitante:
+            return jsonify({"sucesso": False, "mensagem": "Carrinho não encontrado."}), 404
+        if carrinho_visitante.pedido_id:
+            pedido = db.session.get(Pedido, carrinho_visitante.pedido_id)
+    elif pedido_ref.isdigit():
+        pedido = db.session.get(Pedido, int(pedido_ref))
+
+    if carrinho_visitante is not None and carrinho_visitante.pedido_id and pedido is None:
         return jsonify({"sucesso": False, "mensagem": "Pedido não encontrado."}), 404
+    if carrinho_visitante is not None and pedido is None:
+        nome_cliente = re.sub(r'\s+', ' ', str(carrinho_visitante.nome_cliente or '').strip())
+        whatsapp = re.sub(r'\D', '', str(carrinho_visitante.whatsapp or ''))
+        if not nome_cliente:
+            return jsonify({"sucesso": False, "mensagem": "Informe o nome do cliente antes de confirmar o pagamento."}), 400
+        if len(whatsapp) < 10:
+            return jsonify({"sucesso": False, "mensagem": "Informe o WhatsApp do cliente antes de confirmar o pagamento."}), 400
+
+        try:
+            itens, reservas = _itens_para_pedido_admin(json.loads(carrinho_visitante.itens or '[]'))
+        except (TypeError, json.JSONDecodeError, ValueError) as erro:
+            mensagem = str(erro) if isinstance(erro, ValueError) else "Os itens deste carrinho estão inválidos."
+            return jsonify({"sucesso": False, "mensagem": mensagem}), 409
+
+        usuario = next((
+            usuario for usuario in Usuario.query.all()
+            if re.sub(r'\D', '', usuario.whatsapp or '') == whatsapp
+        ), None)
+        if not usuario:
+            usuario = Usuario(
+                nome=nome_cliente,
+                email=f'pedido-admin+{secrets.token_hex(12)}@clientes.leyly.local',
+                senha=generate_password_hash(secrets.token_urlsafe(32), method='pbkdf2:sha256'),
+                whatsapp=whatsapp,
+            )
+            db.session.add(usuario)
+            db.session.flush()
+
+        pedido = Pedido(
+            usuario_id=usuario.id,
+            nome_cliente=nome_cliente,
+            status='ABERTO',
+            forma_pagamento=forma_pagamento,
+            frete_tipo=carrinho_visitante.frete_tipo,
+            frete_estimado=carrinho_visitante.frete_estimado or 0,
+            itens=json.dumps(itens, ensure_ascii=False),
+            criado_em=datetime.utcnow(),
+            data_atualizacao=datetime.utcnow(),
+            ultima_atividade_cliente_em=datetime.utcnow(),
+        )
+        db.session.add(pedido)
+        db.session.flush()
+
+        try:
+            for reserva in reservas.values():
+                if atualizar_estoque_variante(
+                    reserva['produto'],
+                    reserva['cor'],
+                    reserva['tamanho'],
+                    -reserva['quantidade'],
+                    origem='PEDIDO',
+                    motivo='Pagamento confirmado pelo administrador',
+                    pedido_id=pedido.id,
+                    usuario_id=usuario.id,
+                ) is None:
+                    raise ValueError(
+                        f"Não foi possível reservar {reserva['produto'].nome} "
+                        f"({reserva['cor'] or 'Cor não definida'}, {reserva['tamanho']})."
+                    )
+            carrinho_visitante.pedido_id = pedido.id
+            carrinho_visitante.status = 'CONVERTIDO'
+            carrinho_visitante.data_atualizacao = datetime.utcnow()
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception('Falha ao vincular carrinho visitante %s.', carrinho_visitante.id)
+            return jsonify({"sucesso": False, "mensagem": "Não foi possível converter o carrinho em pedido."}), 500
+    if not pedido:
+        return jsonify({"sucesso": False, "mensagem": "Pedido ou carrinho não encontrado."}), 404
+    if carrinho_visitante is not None and pedido.status == 'PAGO':
+        return jsonify({
+            "sucesso": True,
+            "mensagem": "Pagamento confirmado. O pedido está pronto para seguir para separação.",
+            "pedido_id": pedido.id,
+            "ja_confirmado": True,
+        })
     pedido_cartao_abandonado = (
         pedido.status == 'ABANDONADO'
         and pedido.forma_pagamento == 'CARTAO_WHATSAPP'
@@ -2864,7 +2957,12 @@ def api_admin_confirmar_pagamento_pedido():
         db.session.rollback()
         current_app.logger.exception('Falha ao confirmar o pagamento do pedido %s.', pedido.id)
         return jsonify({"sucesso": False, "mensagem": "Não foi possível confirmar o pagamento do pedido."}), 500
-    return jsonify({"sucesso": True, "mensagem": "Pagamento confirmado. O pedido está pronto para seguir para separação."})
+    return jsonify({
+        "sucesso": True,
+        "mensagem": "Pagamento confirmado. O pedido está pronto para seguir para separação.",
+        "pedido_id": pedido.id,
+        "ja_confirmado": False,
+    })
 
 def itens_colados_para_edicao(texto):
     if not isinstance(texto, str) or not texto.strip():
